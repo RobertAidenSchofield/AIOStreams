@@ -104,7 +104,7 @@ export function PlayerSection() {
           </SettingsRow>
         </SettingsCard>
       )}
-      {options.includes('mpv-config') && engine !== 'exoplayer' && (
+      {options.includes('mpv-config') && engine !== 'exoplayer' && engine !== 'onda' && (
         <MpvConfigCard />
       )}
     </>
@@ -127,8 +127,9 @@ const pipHelp = (window: PipWindow) =>
     video: t`This browser's own window of the video alone, without that bar, but with no subtitles and only the browser's play and pause.`,
   })[window];
 
-const engineOptions = (): { value: PlayerEngine; label: string }[] => [
+const engineOptions = (onda: boolean): { value: PlayerEngine; label: string }[] => [
   { value: 'auto', label: t`Automatic` },
+  ...(onda ? [{ value: 'onda' as const, label: 'Onda Engine' }] : []),
   { value: 'exoplayer', label: 'ExoPlayer' },
   { value: 'mpv', label: 'mpv' },
 ];
@@ -138,9 +139,12 @@ const browserEngineOptions = (): { value: PlayerEngine; label: string }[] => [
   { value: 'browser', label: t`This browser` },
 ];
 
-const engineHelp = (engine: PlayerEngine) =>
+const engineHelp = (engine: PlayerEngine, onda = false) =>
   ({
-    auto: t`ExoPlayer, which uses less battery, and mpv for a video this device has no decoder for.`,
+    onda: t`Play with Onda Engine.`,
+    auto: onda
+      ? t`Try Onda Engine first, then ExoPlayer and mpv for unsupported videos.`
+      : t`ExoPlayer, which uses less battery, and mpv for a video this device has no decoder for.`,
     mpv: t`Decodes nearly any video, in software where the device has no decoder for it. Takes your mpv.conf, under mpv below.`,
     exoplayer: t`Android's own player, which uses less battery: the screen shows the video as the device decodes it, at the video's frame rate. Plays video the device can decode. Styled subtitles look as they do in mpv.`,
     webgpu: t`Reads and decodes the file itself and draws it on the graphics card, so it also plays formats this browser can't, such as HEVC, Dolby Vision, AC-3, E-AC-3, TrueHD and DTS. A version it can't play goes to this browser's own player.`,
@@ -286,8 +290,8 @@ function PlayerCard() {
       {options.includes('engine-choice') && own && (
         <Select
           label={t`Engine`}
-          help={engineHelp(engine)}
-          options={engineOptions()}
+          help={engineHelp(engine, options.includes('onda-engine'))}
+          options={engineOptions(options.includes('onda-engine'))}
           value={engine}
           onValueChange={(v) => setEngine(v as PlayerEngine)}
         />
@@ -452,7 +456,7 @@ function VideoCard() {
   );
   // ExoPlayer decodes with the hardware it picks itself; `auto` may still use mpv.
   const decoding =
-    options.includes('hardware-decoding') && picked !== 'exoplayer';
+    options.includes('hardware-decoding') && picked !== 'exoplayer' && picked !== 'onda';
   const webGpu =
     !host.player &&
     canPlayWithWebGpu() &&

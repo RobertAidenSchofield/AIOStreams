@@ -15,7 +15,7 @@ import io.github.viren070.aiostreams.playback.Sound
 
 /**
  * The engine drawing beneath the page: the one the page picked, or with
- * `auto`, ExoPlayer for each file and mpv for a file ExoPlayer can't play.
+ * `auto`, the available engines in priority order for each file.
  */
 class Playback(private val context: Context, private val announce: (engine: String) -> Unit) {
     private val saved = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
@@ -89,16 +89,21 @@ class Playback(private val context: Context, private val announce: (engine: Stri
     /** Each file starts on the picked engine again, whatever the last one needed. */
     fun beforeLoad(player: PlayerChannel) = use(engineFor(choice), player, reload = false)
 
-    /** mpv takes the file over where ExoPlayer stopped; false when the pick doesn't allow it. */
+    /** Sidecar subtitles need the host's subtitle renderer. Keep the engine preference for the next file. */
+    fun beforeSidecar(player: PlayerChannel) {
+        if (name == ONDA && player.hasFile) use(EXOPLAYER, player, reload = true)
+    }
+
+    /** Only automatic mode advances on unsupported media. */
     fun fallBack(player: PlayerChannel): Boolean {
-        if (choice != AUTO || name == MPV) return false
-        use(MPV, player, reload = true)
+        val next = order.next(choice, name) ?: return false
+        use(next, player, reload = true)
         return true
     }
 
     /** The page's retry of a file that failed, on the other engine; the next file starts on the pick again. */
     fun retry(next: String, player: PlayerChannel) {
-        if (next == MPV || next == EXOPLAYER) use(next, player, reload = true)
+        if (next in order.engines) use(next, player, reload = true)
     }
 
     private fun use(next: String, player: PlayerChannel, reload: Boolean) {
@@ -115,7 +120,9 @@ class Playback(private val context: Context, private val announce: (engine: Stri
 
     private fun create(name: String): Engine = when (name) {
         EXOPLAYER -> ExoEngine(context).also { it.setTunneling(tunneling) }
-        else -> MpvEngine(context)
+        ONDA -> checkNotNull(OndaProvider.factory)(context)
+        MPV -> MpvEngine(context)
+        else -> error("Unknown engine $name")
     }.also {
         it.setDolbyVision(dolbyVision)
         it.setSound(sound)
@@ -127,8 +134,10 @@ class Playback(private val context: Context, private val announce: (engine: Stri
         const val AUTO = "auto"
         const val MPV = "mpv"
         const val EXOPLAYER = "exoplayer"
-        val CHOICES = setOf(AUTO, MPV, EXOPLAYER)
+        const val ONDA = "onda"
+        val order = EngineOrder(OndaProvider.factory != null)
+        val CHOICES = order.engines + AUTO
 
-        fun engineFor(choice: String) = if (choice == MPV) MPV else EXOPLAYER
+        fun engineFor(choice: String) = order.first(choice)
     }
 }

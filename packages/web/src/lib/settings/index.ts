@@ -257,6 +257,7 @@ export const PLAYER_ENGINES = [
   'auto',
   'mpv',
   'exoplayer',
+  'onda',
   'webgpu',
   'browser',
 ] as const;

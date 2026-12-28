@@ -15,6 +15,10 @@ interface Engine {
 
     fun stop()
 
+    /** Return true when the engine handled the host leaving the foreground. */
+    fun backgrounded(): Boolean = false
+    fun resumed() {}
+
     fun change(change: Change)
 
     /** A keyframe up to [snapMs] away may stand in for [positionMs]. */

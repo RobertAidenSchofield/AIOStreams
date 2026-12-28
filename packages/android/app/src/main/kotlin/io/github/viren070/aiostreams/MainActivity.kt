@@ -182,6 +182,7 @@ class MainActivity : ComponentActivity() {
             fontFile = { MpvEngine.subtitleFont(this, it) },
             beforeLoad = { playback.beforeLoad(player) },
             fallBack = { playback.fallBack(player) },
+            beforeSidecar = { playback.beforeSidecar(player) },
             frameRate = frameRates::match,
             showVideo = playback::showVideo,
             passthrough = passthrough::supported,
@@ -193,7 +194,7 @@ class MainActivity : ComponentActivity() {
             deviceId(),
             onTv(),
             voice.available,
-            PlayerProtocol.declaration(onTv(), PictureInPicture.supported(this)),
+            PlayerProtocol.declaration(onTv(), PictureInPicture.supported(this), OndaProvider.factory != null),
             gamepadButtons = true,
             hours24 = DateFormat.is24HourFormat(this),
             torrents = true,
@@ -687,7 +688,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (started) updater.onResume()
+        if (started) {
+            updater.onResume()
+            playback.engine.resumed()
+        }
         // Not in onStart, which runs before the lifecycle reaches STARTED.
         noteDoing()
     }
@@ -722,7 +726,9 @@ class MainActivity : ComponentActivity() {
         if (!started) return
         if (renderer.chosen) renderer.worked()
         val background = player.session.item?.background == true
-        if (!isChangingConfigurations && !isInPictureInPictureMode && !background) player.change(Change(paused = true))
+        if (!isChangingConfigurations && !isInPictureInPictureMode && !background && !playback.engine.backgrounded()) {
+            player.change(Change(paused = true))
+        }
         noteDoing()
     }
 

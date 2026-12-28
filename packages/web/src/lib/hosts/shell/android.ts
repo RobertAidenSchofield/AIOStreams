@@ -1,7 +1,7 @@
 import { t } from '@lingui/core/macro';
 import { onSettingsChange, settings, type PlayerEngine } from '@/lib/settings';
 import { appHost, appNowPlaying, appWatchNext } from './app-host';
-import { appBridge, appRenderer, ask } from './bridge';
+import { appBridge, appPlayer, appRenderer, ask } from './bridge';
 import { shellCrashReports } from './reports';
 import { shellDownloads } from './downloads';
 import { leaveOnSecondBack } from './leave';
@@ -31,6 +31,12 @@ const watchNext = appWatchNext({ imageWidth: 400, hasRows: false });
  */
 export function setupAndroid(): () => void {
   const bridge = appBridge();
+  if (
+    settings.player.engine.read() === 'onda' &&
+    !appPlayer().options.includes('onda-engine')
+  ) {
+    settings.player.engine.write('auto');
+  }
   let engine: PlayerEngine | null = null;
   const sendEngine = () => {
     if (settings.player.engine.read() === engine) return;

@@ -80,6 +80,7 @@ export type PlayerFeature =
 
 export type PlayerOption =
   | 'engine-choice'
+  | 'onda-engine'
   | 'mpv-folder'
   | 'mpv-config'
   | 'video-output'

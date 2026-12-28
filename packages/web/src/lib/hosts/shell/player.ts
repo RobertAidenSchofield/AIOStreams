@@ -443,7 +443,7 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
       },
     },
     get stats() {
-      return playsWithExoPlayer() || has('sendsStats')
+      return playsWithExoPlayer() || engine === 'onda' || has('sendsStats')
         ? sent
         : { pages: statsPages(), draw: showOverlay };
     },

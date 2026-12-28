@@ -34,7 +34,21 @@ val bundleWebApp = tasks.register<BundleWebApp>("bundleWebApp") {
 
 val inspectable = providers.gradleProperty("aiostreams.inspectable").map(String::toBoolean).getOrElse(false)
 
+val withOnda = findProject(":ondaEngine") != null
+
 android {
+    sourceSets.getByName("main").kotlin.srcDir(
+        if (withOnda) "src/withOnda/kotlin" else "src/withoutOnda/kotlin"
+    )
+    if (withOnda) {
+        val root = rootProject.file(providers.gradleProperty("ondaRoot").get())
+        val jni = root.resolve("android/app/src/main/jniLibs")
+        require(jni.resolve("arm64-v8a/libAetherNative.so").isFile()) {
+            "Build the Onda arm64 native libraries before assembling the Android TV app."
+        }
+        sourceSets.getByName("main").jniLibs.srcDir(jni)
+        defaultConfig.minSdk = 28
+    }
     namespace = "io.github.viren070.aiostreams"
 
     defaultConfig {
@@ -57,7 +71,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include(*shippedAbis.toTypedArray())
+            if (withOnda) include("arm64-v8a") else include(*shippedAbis.toTypedArray())
             isUniversalApk = false
         }
     }
@@ -112,6 +126,11 @@ dependencies {
     implementation(project(":bridge"))
     implementation(project(":logs"))
     implementation(project(":playback"))
+    if (withOnda) {
+        implementation(project(":ondaEngine"))
+        implementation(libs.androidx.media3.ui)
+        implementation(libs.kotlinx.coroutines.android)
+    }
     implementation(project(":mpv"))
     implementation(project(":exoplayer"))
     implementation(project(":downloads"))

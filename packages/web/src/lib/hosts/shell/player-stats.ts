@@ -161,6 +161,12 @@ function statsRows(
       value: `${behindMs !== undefined ? `${Math.round(behindMs / 1000)} s behind · ` : ''}${aheadMs !== undefined ? `${Math.round(aheadMs / 1000)} s` : formatBytes(ahead)} ahead · ${formatBytes(num('cacheBytes'))} of ${formatBytes(num('cacheBudget'))}${speed > 0 ? ` · link ${formatBytes(speed)}/s${ratio ? ` (${ratio.toFixed(1)}× the file)` : ''}` : ''}`,
     });
   }
+  if (num('reconnects') !== undefined) {
+    rows.push({
+      label: 'Recovery',
+      value: `${num('reconnects')} reconnects · ${num('standbySwitches')} standby switches`,
+    });
+  }
   const shown = num('renderedFrames');
   const dropped = num('droppedFrames');
   if (dropped !== undefined)

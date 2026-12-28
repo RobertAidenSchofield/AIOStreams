@@ -183,13 +183,14 @@ object PlayerProtocol {
 
     fun isWebUrl(value: String) = Uri.parse(value).scheme in setOf("http", "https")
 
-    fun declaration(tv: Boolean, pip: Boolean) = buildJsonObject {
+    fun declaration(tv: Boolean, pip: Boolean, onda: Boolean = false) = buildJsonObject {
         fun list(vararg names: String?) = JsonArray(names.filterNotNull().map { JsonPrimitive(it) })
         put("features", list(
             "audio", "chapters", "stats", "headers", "upscaling", "anyFormat", "miniPlayer", "skips",
             "controlsShown", "otherEngine", "pictureInPicture".takeIf { pip },
         ))
         put("options", list(
+            "onda-engine".takeIf { onda },
             "engine-choice", "mpv-config", "background-play", "cache-size", "hardware-decoding", "dolby-vision",
             "gpu-subtitles", "audio-channels", "passthrough", "passthrough-auto", "dialogue-boost", "night-mode",
             "audio-delay", "hdr-subtitle-brightness", "frame-rate".takeIf { tv }, "tunneling".takeIf { tv },

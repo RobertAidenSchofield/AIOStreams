@@ -52,6 +52,7 @@ class PlayerChannel(
     private val passthrough: (List<String>) -> List<String> = { emptyList() },
     /** The device's trusted roots as PEM, for reading a file's index outside the players. */
     private val trustedRoots: () -> ByteArray? = { null },
+    private val beforeSidecar: () -> Unit = {},
 ) : Engine.Listener {
     private val main = Handler(Looper.getMainLooper())
     private var state = PlayerState()
@@ -155,6 +156,7 @@ class PlayerChannel(
             "player-subtitle-add" -> {
                 val url = message.text("url").orEmpty()
                 if (PlayerProtocol.isWebUrl(url) || onDevice(url)) {
+                    beforeSidecar()
                     engine.addSubtitle(
                         url,
                         message.text("title"),
@@ -294,6 +296,11 @@ class PlayerChannel(
     /** Each engine that loads the file gets them, so a new one after a fallback does too. */
     private fun addRequestedSubtitles() {
         val request = asked ?: return
+        if (request.subtitles.isNotEmpty()) {
+            val previous = engine
+            beforeSidecar()
+            if (engine !== previous) return // the replacement will request these once loaded
+        }
         for (subtitle in request.subtitles) {
             engine.addSubtitle(subtitle.url, subtitle.name, null, select = subtitle.selected)
         }
@@ -423,6 +430,7 @@ class PlayerChannel(
         subtitles.mkdirs()
         val file = File(subtitles, "${next.getAndIncrement()}.$extension")
         file.writeBytes(bytes)
+        beforeSidecar()
         engine.addSubtitle(file.path, name.take(200), null)
     }
 
