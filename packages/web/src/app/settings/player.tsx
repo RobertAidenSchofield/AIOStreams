@@ -287,6 +287,15 @@ function PlayerCard() {
           onValueChange={(v) => setEngine(v as PlayerEngine)}
         />
       )}
+      {host.name === 'android-app' && (
+        <SettingsRow label="Onda Engine" help={
+          !options.includes('onda-engine') ? t`The native engine did not load. Check that you installed the Onda APK for this device.`
+          : !own ? t`Choose the built-in player above to use Onda.`
+          : t`Automatic tries Onda first. Choose Onda Engine below to select it directly.`
+        }>
+          <span className="text-sm">{options.includes('onda-engine') ? t`Available` : t`Unavailable`}</span>
+        </SettingsRow>
+      )}
       {options.includes('engine-choice') && own && (
         <Select
           label={t`Engine`}

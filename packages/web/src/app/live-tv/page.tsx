@@ -40,7 +40,10 @@ import {
   titleOf,
   usePlayback,
 } from '@/lib/playback/session';
-import { navigate, to } from '@/lib/paths';
+import { configureUrl, navigate, to } from '@/lib/paths';
+import { useSession } from '@/lib/jellyfin/session';
+import { useServerInfo } from '@/lib/jellyfin/server-info';
+import { openLink } from '@/lib/links';
 import { focusOn, isTextField, move, useAction } from '@/lib/input';
 import { NumberEntry, useNumberEntry } from '@/features/live-tv/channel-number';
 import type { BaseItemDto } from '@/lib/jellyfin/types';
@@ -87,6 +90,34 @@ function dayName(offset: number, dayStart: number): string {
   if (offset === 1) return t`Tomorrow`;
   if (offset === -1) return t`Yesterday`;
   return dayLabel(new Date(dayStart).toISOString());
+}
+
+function IptvSetup({ refresh, busy }: { refresh: () => void; busy: boolean }) {
+  const { client } = useSession();
+  const info = useServerInfo();
+  const url = configureUrl(client.base, info);
+  return (
+    <PageMessage>
+      <section
+        data-nav-start
+        className="mx-auto max-w-xl space-y-4 rounded-2xl border border-white/10 bg-white/5 p-6"
+      >
+        <h1 className="text-2xl font-bold">{t`Set up IPTV`}</h1>
+        <p>{t`This server has no Live TV channels for the current profile.`}</p>
+        <p>{t`Open your AIOStreams configuration and add the M3U addon. Enter your playlist and XMLTV guide URLs, or upload both files on a server with Onda upload support. Save the configuration and refresh here.`}</p>
+        <div className="flex flex-wrap gap-3">
+          {url && (
+            <BarButton
+              onClick={() => openLink(url)}
+            >{t`Open configuration`}</BarButton>
+          )}
+          <BarButton disabled={busy} onClick={refresh}>
+            {busy ? t`Checking…` : t`Refresh channels`}
+          </BarButton>
+        </div>
+      </section>
+    </PageMessage>
+  );
 }
 
 export function LiveTvPage({
@@ -332,15 +363,7 @@ export function LiveTvPage({
     );
   if (!view.isLoading && !view.data)
     return (
-      <PageMessage>
-        <LuffyError title={t`No live TV here`} className="mt-0">
-          <p className="text-sm text-[--muted]">
-            <Trans>
-              Channels show here once your setup has an addon with live TV.
-            </Trans>
-          </p>
-        </LuffyError>
-      </PageMessage>
+      <IptvSetup busy={view.isFetching} refresh={() => void view.refetch()} />
     );
 
   if (hub)

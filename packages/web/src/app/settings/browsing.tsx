@@ -3,7 +3,7 @@ import { Select } from '@aiostreams/ui/select';
 import { Combobox } from '@aiostreams/ui/combobox';
 import { Switch } from '@/components/switch';
 import { touchScreen } from '@/lib/device';
-import { useLiveTvView, useViews } from '@/lib/jellyfin/queries';
+import { useViews } from '@/lib/jellyfin/queries';
 import { libraryLabel } from '@/lib/format';
 import {
   settings,
@@ -39,7 +39,6 @@ function HomeCard() {
     settings.interface.mergeNextUp
   );
   const [liveTv, setLiveTv] = useSetting(settings.interface.liveTv);
-  const hasLiveTv = !!useLiveTvView().data;
 
   const featuredOptions = [
     option('resume', t`Continue watching`),
@@ -116,19 +115,18 @@ function HomeCard() {
         value={mergeNextUp}
         onValueChange={setMergeNextUp}
       />
-      {hasLiveTv && (
-        <Select
-          label={t`Live TV`}
-          help={t`Hidden, channels also leave search and favourites.`}
-          options={[
-            { value: 'home', label: t`On home and in the navigation` },
-            { value: 'nav', label: t`In the navigation only` },
-            { value: 'off', label: t`Hidden` },
-          ]}
-          value={liveTv}
-          onValueChange={(value) => setLiveTv(value as LiveTvPlace)}
-        />
-      )}
+
+      <Select
+        label={t`Live TV`}
+        help={t`Hidden, channels also leave search and favourites.`}
+        options={[
+          { value: 'home', label: t`On home and in the navigation` },
+          { value: 'nav', label: t`In the navigation only` },
+          { value: 'off', label: t`Hidden` },
+        ]}
+        value={liveTv}
+        onValueChange={(value) => setLiveTv(value as LiveTvPlace)}
+      />
     </SettingsCard>
   );
 }

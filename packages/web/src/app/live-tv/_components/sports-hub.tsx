@@ -6,7 +6,7 @@ import {
   rankChannels,
   type Fixture,
   type League,
-} from '@aiostreams/core/dist/builtins/m3u/sports.js';
+} from '@aiostreams/core/src/builtins/m3u/sports';
 import type { BaseItemDto, BaseItemDtoQueryResult } from '@/lib/jellyfin/types';
 import { useSession } from '@/lib/jellyfin/session';
 import { useKey } from '@/lib/jellyfin/queries';

@@ -30,7 +30,6 @@ import { Sidebar, type SidebarItem } from '@aiostreams/ui/shared/sidebar';
 import { cn } from '@aiostreams/ui/core/styling';
 import { tvLayout, useTouchScreen } from '@/lib/device';
 import { useSession } from '@/lib/jellyfin/session';
-import { useLiveTvShown } from '@/features/live-tv/live-tv';
 import { useCanSwitch } from '@/lib/profiles';
 import { navigate, to } from '@/lib/paths';
 import { currentHost } from '@/lib/hosts';
@@ -193,10 +192,11 @@ export function WebLayout() {
   React.useEffect(() => {
     document.documentElement.dataset.nav = nav;
   }, [nav]);
-  const live: SidebarItem | null = useLiveTvShown()
+  const [livePlace] = useSetting(settings.interface.liveTv);
+  const live: SidebarItem | null = livePlace !== 'off'
     ? {
         id: 'live',
-        name: t`Live TV`,
+        name: t`Live TV / IPTV`,
         iconType: BiTv,
         isCurrent: pathname.startsWith('/live'),
         onClick: go(to.live()),
