@@ -53,6 +53,8 @@ android {
     namespace = "io.github.viren070.aiostreams"
 
     defaultConfig {
+        manifestPlaceholders["primaryAction"] = if (withOnda) "io.github.viren070.aiostreams.OPEN_LIBRARY" else "android.intent.action.MAIN"
+        manifestPlaceholders["localTv"] = withOnda.toString()
         applicationId = "io.github.viren070.aiostreams"
         // CI names nightlies and counts builds; release-please keeps version.txt.
         versionName = providers.gradleProperty("aiostreams.version")
