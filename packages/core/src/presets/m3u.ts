@@ -10,6 +10,7 @@ import {
   UserData,
 } from '../db/index.js';
 import { StreamParser } from '../parser/index.js';
+import { parseGuideOverrides } from '../builtins/m3u/matching.js';
 import { MAX_CHANNELS, isHttpUrl } from '../builtins/m3u/playlist.js';
 
 class M3uStreamParser extends StreamParser {
@@ -68,6 +69,14 @@ export class M3uPreset extends Preset {
         type: 'string',
         required: false,
       },
+      {
+        id: 'guideOverrides',
+        name: 'Guide ID overrides',
+        description:
+          'Match playlist tvg-id to XMLTV channel ID, e.g. news-old=news.us, kids-east=kids.xml. Up to 32 pairs and 1024 characters. IDs ignore case. Missing targets leave the schedule blank.',
+        type: 'string',
+        required: false,
+      },
     ];
 
     return {
@@ -102,8 +111,14 @@ export class M3uPreset extends Preset {
       throw new Error(
         `${this.METADATA.NAME} needs http or https guide addresses.`
       );
+    const guideOverrides = String(options.guideOverrides ?? '').trim();
+    parseGuideOverrides(guideOverrides);
     const config = this.base64EncodeJSON(
-      { url: playlist, ...(guides.length && { guides }) },
+      {
+        url: playlist,
+        ...(guides.length && { guides }),
+        ...(guideOverrides && { guideOverrides }),
+      },
       'urlSafe'
     );
     return [

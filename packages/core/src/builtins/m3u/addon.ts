@@ -9,6 +9,11 @@ import {
   programmesOf,
   startsFrom,
 } from '../livetv/index.js';
+import {
+  parseGuideOverrides,
+  withGuideOverrides,
+  MAX_OVERRIDE_LENGTH,
+} from './matching.js';
 import { fillCatchup, fillNow, writesDates } from './catchup.js';
 import { type GuideMeta, channelIn, guideOf, schedulesIn } from './guide.js';
 import {
@@ -21,6 +26,7 @@ import {
 
 export const M3uConfigSchema = z.object({
   url: z.string().min(1),
+  guideOverrides: z.string().max(MAX_OVERRIDE_LENGTH).optional(),
   /** Guide addresses in place of the playlist's own. */
   guides: z.array(z.string()).optional(),
 });
@@ -59,13 +65,15 @@ function numbered(streams: Stream[]): Stream[] {
 
 export class M3uAddon {
   private readonly url: string;
+  private readonly overrides: ReadonlyMap<string, string>;
   private readonly guides?: string[];
   /** Per playlist, so two playlists in one config keep their channels apart. */
   private readonly prefix: string;
 
   constructor(config: unknown) {
-    const { url, guides } = M3uConfigSchema.parse(config);
+    const { url, guides, guideOverrides } = M3uConfigSchema.parse(config);
     this.url = url;
+    this.overrides = parseGuideOverrides(guideOverrides);
     this.guides = guides?.length ? guides : undefined;
     this.prefix = `m3u.${getSimpleTextHash(url).slice(0, 8)}:`;
   }
@@ -283,8 +291,13 @@ export class M3uAddon {
   ): Promise<Schedule[]> {
     const urls = this.guideUrls(lineup);
     if (!urls.length) return indexes.map(() => EMPTY);
+    const wants = withGuideOverrides(
+      lineup.wants,
+      this.overrides,
+      getSimpleTextHash
+    );
     const reads = await this.withinPageWait(
-      urls.map((url) => guideOf(url, lineup.wants).catch(() => undefined))
+      urls.map((url) => guideOf(url, wants).catch(() => undefined))
     );
     // Looked up per guide, so each of its rows is read once.
     const found: Schedule[] = indexes.map(() => EMPTY);
@@ -292,7 +305,7 @@ export class M3uAddon {
     indexes.forEach((i, at) => {
       const c = lineup.channels[i];
       const names = c.tvgName ? [c.tvgName, c.name] : [c.name];
-      const match = channelIn(reads, c.tvgId ?? '', names);
+      const match = channelIn(reads, c.tvgId ?? '', names, this.overrides);
       if (!match) return;
       const [meta, id] = match;
       let group = byGuide.get(meta);

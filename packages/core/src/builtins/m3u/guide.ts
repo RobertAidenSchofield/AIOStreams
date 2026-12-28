@@ -1,3 +1,5 @@
+import { nameKey, type Wants } from './matching.js';
+export { idKeys, nameKey, channelIn, type Wants } from './matching.js';
 import { Cache } from '../../utils/cache.js';
 import {
   createLogger,
@@ -40,33 +42,6 @@ const MAX_META_BYTES = 4 * 1000 * 1000;
 const SHARED_CHANNELS = 3000;
 /** Most bytes per database row; the cache's rows are shared and capped. */
 const ROW_BYTES = 1000 * 1000;
-
-/** A name as Kodi matches it: lowercase, with `_` as a space. */
-export const nameKey = (name: string) =>
-  name
-    .toLowerCase()
-    .replace(/[\s_]+/g, ' ')
-    .trim();
-
-/**
- * A `tvg-id` lowercased, then without a quality feed such as `@HD`; other
- * feeds may air another schedule.
- */
-export const idKeys = (tvgId: string) => {
-  const id = tvgId.toLowerCase();
-  return [...new Set([id, id.replace(/@(sd|hd|fhd|uhd|4k)$/, '')])].filter(
-    Boolean
-  );
-};
-
-/** What a playlist wants from guides. */
-export interface Wants {
-  /** `i:` and a lowercase id, or `n:` and a {@link nameKey}. */
-  keys: string[];
-  /** A hash of the keys and days back, telling playlists' wants apart. */
-  id: string;
-  daysBack: number;
-}
 
 /** What a read of a guide found; its programmes are stored apart. */
 export interface GuideMeta {
@@ -488,28 +463,6 @@ export async function guideOf(url: string, wants: Wants): Promise<GuideMeta> {
     if (!shared.large) return shared;
   }
   return current(url, wants.id, wants);
-}
-
-/**
- * The guide and its channel id for a playlist channel, if one has programmes.
- * As Kodi: the id in every guide, then each name in every guide, so a later
- * guide's id wins over an earlier one's name.
- */
-export function channelIn(
-  reads: (GuideMeta | undefined)[],
-  tvgId: string,
-  names: string[]
-): [GuideMeta, string] | undefined {
-  for (const id of idKeys(tvgId))
-    for (const meta of reads) if (meta?.channels.has(id)) return [meta, id];
-  for (const name of names) {
-    const key = nameKey(name);
-    for (const meta of reads) {
-      const matched = meta?.names.get(key);
-      if (meta && matched) return [meta, matched];
-    }
-  }
-  return undefined;
 }
 
 /** Each channel's programmes in a read, from memory, else from its row. */
