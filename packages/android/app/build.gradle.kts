@@ -82,6 +82,8 @@ android {
     }
 
     packaging {
+        // Onda and the mpv AAR both ship the C++ runtime. Keep the app copy from NDK r30.
+        if (withOnda) jniLibs.pickFirsts.add("**/libc++_shared.so")
         // Android unpacks compressed ones beside the APK, so they take more room once installed.
         jniLibs.useLegacyPackaging =
             providers.gradleProperty("aiostreams.compressLibs").map(String::toBoolean).getOrElse(false)

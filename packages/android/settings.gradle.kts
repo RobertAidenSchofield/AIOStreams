@@ -33,5 +33,4 @@ providers.gradleProperty("ondaRoot").orNull?.let { path ->
     val engine = file(path).resolve("android/engine")
     require(engine.resolve("build.gradle.kts").isFile()) { "ondaRoot must point to Onda-Player" }
     include(":ondaEngine")
-    project(":ondaEngine").projectDir = engine
 }
