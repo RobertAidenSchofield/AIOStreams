@@ -39,6 +39,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter "@aiostreams/web..."
+      - run: pnpm -F @aiostreams/core build
       - run: pnpm -F @aiostreams/web build:standalone
         env:
           LEAVE_OUT: webgpu-player,wasm
@@ -133,4 +134,7 @@ jobs:
           gh release upload "$FEED" packages/android/out/update.json --clobber
       - name: Attach to the release
         if: inputs.release != ''
-        run: gh release upload "${{ inputs.release }}" packages/android/out/*.apk --clobber
+        run: |
+          gh release view "${{ inputs.release }}" >/dev/null 2>&1 || \
+            gh release create "${{ inputs.release }}" --title "${{ inputs.release }}" --notes "Custom onda-android-tv build"
+          gh release upload "${{ inputs.release }}" packages/android/out/*.apk --clobber
