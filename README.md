@@ -1,6 +1,6 @@
 # AIOStreams with Onda Engine for Android TV
 
-Robert Schofield’s fork of [Viren070/AIOStreams](https://github.com/Viren070/AIOStreams) adds **Onda Engine** to the Android TV player. It keeps the AIOStreams interface, catalogs, search and remote controls. The integration lives on [`onda-android-tv`](https://github.com/RobertAidenSchofield/AIOStreams/tree/onda-android-tv).
+This fork of [Viren070/AIOStreams](https://github.com/Viren070/AIOStreams) adds **Onda Engine** to the Android TV player. It keeps the AIOStreams interface, catalogs, search and remote controls. The integration lives on [`onda-android-tv`](https://github.com/RobertAidenSchofield/AIOStreams/tree/onda-android-tv).
 
 ## Download and install
 
