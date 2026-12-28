@@ -1,3 +1,40 @@
+# AIOStreams with Onda Engine for Android TV
+
+Robert Schofield’s fork of [Viren070/AIOStreams](https://github.com/Viren070/AIOStreams) adds **Onda Engine** to the Android TV player. It keeps the AIOStreams interface, catalogs, search and remote controls. The integration lives on [`onda-android-tv`](https://github.com/RobertAidenSchofield/AIOStreams/tree/onda-android-tv).
+
+## Download and install
+
+**[Download both APKs in one ZIP](https://github.com/RobertAidenSchofield/Onda-Player/actions/runs/52215340455/artifacts/18017554939)** · Version 0.23.0 · Android 9 or newer
+
+> This private test build requires GitHub access to Onda-Player. The ZIP expires January 2, 2027 at 03:42 UTC.
+
+Extract the ZIP and sideload **one** APK. Choose by the Android operating system on the device. Some TVs with 64-bit processors run 32-bit Android.
+
+| Android TV system | APK | Size |
+| --- | --- | ---: |
+| 32-bit ARM with NEON | `AIOStreams-Onda-armeabi-v7a.apk` | 92.4 MiB |
+| 64-bit ARM | `AIOStreams-Onda-arm64-v8a.apk` | 96.1 MiB |
+
+With ADB connected, run `adb shell getprop ro.product.cpu.abi` to check which filename matches your device. The app appears as **AIOStreams Onda** and installs alongside the official app.
+
+## What this fork adds
+
+- **Playback selection.** In **Settings → Player → Engine**, choose Onda Engine, ExoPlayer or mpv. Automatic tries Onda first. If a format is unsupported or the decoder is busy, it can retry with ExoPlayer and then mpv.
+- **Live stream recovery.** Onda handles reconnects and can switch to a standby connection when a live stream drops.
+- **Playback statistics.** Check which engine is active, whether Onda has switched to Media3, which decoders are in use, and how many frames were dropped or reconnects occurred.
+
+Adding an external subtitle file switches the current video to ExoPlayer. The next video uses your saved engine preference.
+
+Both debug APKs include the native Onda engine and FFmpeg 9.0.3. Signatures and CPU architectures were verified. Playback testing on physical TVs is still pending.
+
+[Build instructions and limitations](https://github.com/RobertAidenSchofield/AIOStreams/blob/onda-android-tv/packages/android/ONDA.md) · Building with Onda requires a separate Onda-Player checkout.
+
+---
+
+## Upstream AIOStreams
+
+The original project documentation follows. The links below download the official AIOStreams builds without Onda.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/selfhst/icons/png/aiostreams-light.png">
@@ -27,7 +64,7 @@
 <p align="center">
   <a href="https://aiostreams.org"><strong>Docs</strong></a> ·
   <a href="https://aiostreams.org/getting-started/public-instances">Public instances</a> ·
-  <a href="https://aiostreams.org/download">Download the app</a> ·
+  <a href="https://aiostreams.org/download">Download upstream app</a> ·
   <a href="https://aiostreams.org/changelog">Changelog</a> ·
   <a href="https://discord.viren070.me">Discord</a>
 </p>
@@ -146,7 +183,7 @@ Link your Stremio account and changes you save reinstall themselves.
 
 Your catalogs become a streaming app of AIOStreams' own, and your streams become versions of each title,
 sorted and named by your rules. There's nothing extra to host: every configuration is also a media server, so
-the app signs in to it, and so does any Jellyfin app. **[Download it](https://aiostreams.org/download)**
+the app signs in to it, and so does any Jellyfin app. **[Download the upstream app](https://aiostreams.org/download)**
 for your computer, phone or TV.
 
 <p align="center">
