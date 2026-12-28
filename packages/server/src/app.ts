@@ -1,3 +1,4 @@
+import m3uUploadsRouter from './routes/api/m3u-uploads.js';
 import express, { Express } from 'express';
 import {
   userApi,
@@ -131,6 +132,7 @@ if (appConfig.bootstrap.nodeEnv === 'development') {
 const apiRouter = express.Router();
 apiRouter.use('/user', userApi);
 apiRouter.use('/profiles', profilesApi);
+apiRouter.use('/m3u-uploads', m3uUploadsRouter);
 apiRouter.use('/health', healthApi);
 apiRouter.use('/status', statusApi);
 apiRouter.use('/format', formatApi);

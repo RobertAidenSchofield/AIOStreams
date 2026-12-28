@@ -1,3 +1,4 @@
+import { m3uUploads } from './uploads.js';
 import { nameKey, type Wants } from './matching.js';
 export { idKeys, nameKey, channelIn, type Wants } from './matching.js';
 import { Cache } from '../../utils/cache.js';
@@ -458,6 +459,8 @@ async function current(
  * is too large for one or the playlist's catch-up goes back further.
  */
 export async function guideOf(url: string, wants: Wants): Promise<GuideMeta> {
+  if (url.startsWith('onda-upload:') && !(await m3uUploads().exists(url)))
+    throw new Error('Uploaded guide unavailable');
   if (wants.daysBack <= SHARED_BACK_DAYS) {
     const shared = await current(url, wants.id);
     if (!shared.large) return shared;

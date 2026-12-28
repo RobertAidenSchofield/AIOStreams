@@ -1,3 +1,4 @@
+import { m3uUploads } from './uploads.js';
 import { Cache } from '../../utils/cache.js';
 import {
   createLogger,
@@ -172,6 +173,18 @@ async function fetchLineup(url: string): Promise<Lineup> {
 }
 
 function load(url: string, key: string): Promise<Lineup> {
+  // Uploaded lineups can contain private stream credentials. Avoid persisting
+  // a second, unencrypted copy in the shared database cache.
+  if (url.startsWith('onda-upload:')) {
+    return fetchLineup(url).then(async (lineup) => {
+      await lineups.setLocal(
+        key,
+        lineup,
+        appConfig.builtins.m3u.lineupTtl + STALE_SECONDS
+      );
+      return lineup;
+    });
+  }
   return lineups.load(
     key,
     async () => ({
@@ -189,6 +202,8 @@ const reasonOf = (err: unknown) => (err instanceof Error ? err.message : err);
 
 /** A playlist's channels, refreshed in the background once they're old. */
 export async function lineupOf(url: string): Promise<Lineup> {
+  if (url.startsWith('onda-upload:') && !(await m3uUploads().exists(url)))
+    throw new M3uError('The uploaded playlist is unavailable.');
   const key = getSimpleTextHash(url);
   const failed = await failures.get(key);
   if (failed) throw new M3uError(failed);

@@ -46,6 +46,11 @@ export function AddonModal({
     });
   }
 
+  if (presetMetadata?.ID === 'm3u' && values.options?.uploadId)
+    dynamicOptions = dynamicOptions.filter(
+      (opt) => !['playlist', 'guides'].includes(opt.id)
+    );
+
   // Check if all required fields are filled
   const allRequiredFilled = dynamicOptions.every((opt: any) => {
     if (!opt.required) return true;
@@ -124,6 +129,12 @@ export function AddonModal({
       }
     >
       <form className="space-y-4" onSubmit={handleFormSubmit}>
+        {presetMetadata?.ID === 'm3u' && values.options?.uploadId && (
+          <p>
+            Using uploaded pair {String(values.options.uploadId).slice(-8)}.
+            Open the upload panel below to change sources.
+          </p>
+        )}
         {dynamicOptions.map((opt: any) => (
           <div key={opt.id} className="mb-2">
             <TemplateOption
@@ -142,6 +153,18 @@ export function AddonModal({
         {open && presetMetadata?.ID === 'm3u' && (
           <React.Suspense fallback={<p>Loading guide tools…</p>}>
             <M3uPreview
+              uploadId={values.options?.uploadId}
+              choose={(uploadId) =>
+                setValues((val) => {
+                  const options = { ...val.options };
+                  if (uploadId) {
+                    options.uploadId = uploadId;
+                    delete options.playlist;
+                    delete options.guides;
+                  } else delete options.uploadId;
+                  return { ...val, options };
+                })
+              }
               raw={values.options?.guideOverrides ?? ''}
               onChange={(guideOverrides) =>
                 setValues((val) => ({

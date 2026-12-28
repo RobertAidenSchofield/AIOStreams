@@ -1,3 +1,4 @@
+import M3uStorage from './m3u-storage';
 import React, { useMemo, useState } from 'react';
 import {
   previewFiles,
@@ -48,9 +49,13 @@ const action =
   'rounded-md border border-white/20 px-3 py-1.5 text-sm hover:bg-white/10 disabled:opacity-50';
 
 export default function M3uPreview({
+  uploadId,
+  choose,
   raw,
   onChange,
 }: {
+  uploadId?: string;
+  choose: (id?: string) => void;
   raw: string;
   onChange: (v: string) => void;
 }) {
@@ -143,12 +148,12 @@ export default function M3uPreview({
       }}
     >
       <summary className="cursor-pointer font-medium">
-        Preview local files and match channels
+        Upload, preview and match channels
       </summary>
       <div className="mt-3 space-y-3">
         <p>
-          Files stay in this browser. Choose copies of your configured sources.
-          Playback still requires a playlist URL.
+          Check matches locally first. Files stay in your browser until you
+          choose Upload and select pair.
         </p>
         <label className="block">
           M3U playlist · 8 MiB
@@ -184,6 +189,11 @@ export default function M3uPreview({
         >
           {busy ? 'Reading files…' : 'Check matches'}
         </button>
+        <M3uStorage
+          current={uploadId}
+          choose={choose}
+          files={data && playlist && guide ? { playlist, guide } : undefined}
+        />
         {error && <p role="alert">{error}</p>}
         {rows === null && (
           <p role="alert">

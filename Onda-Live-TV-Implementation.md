@@ -8,7 +8,25 @@ The fork already has a built-in M3U provider. It reads a channel playlist, disco
 
 This revision adds **Guide ID overrides** to the M3U preset. Use it when the channel plays but shows the wrong programme or has no schedule because the provider uses different identifiers. It changes schedule selection only. It leaves stream URLs, channel identifiers and the Android player unchanged. Deploy the updated server and configuration frontend together for the field and local file preview. No new APK is required for this setting.
 
-## Configure a source
+## Upload a playlist and guide
+
+Choose uploads when you have files on hand. For automatic guide updates, use the URL setup below. Both paths use the same M3U provider, channel corrections and playback routes.
+
+1. Save and open a configuration. In its **M3U** addon, open **Upload, preview and match channels**. Choose an authorized M3U or M3U8 lineup and one XMLTV file, optionally gzipped.
+2. Select **Check matches**. This step reads files locally. Review the channel count and use **Match** for incorrect listings.
+3. Select **Upload and select pair**. This sends both files to the server immediately. Closing the editor does not cancel storage. The pair replaces source URLs in the editor. Save a copy of any previous URLs before switching.
+4. Select **Install** or **Update**, save the configuration, then open Live TV. A pair contains one playlist and one fixed guide. The uploaded guide takes precedence over playlist header URLs.
+5. When the guide expires, upload and select a fresh pair. Save the addon and configuration, verify the new lineup, then use **Manage uploads** to delete the old pair. Each upload receives a new channel namespace, so check any favourites or reminders. To switch back, select **Switch to URLs** and enter the source addresses.
+
+### Storage and access
+
+- Each saved configuration can keep four pairs. Both files together must fit in 12 MiB before expansion. Expanded limits are 8 MiB for the playlist and 64 MiB for XMLTV. Lower server limits still apply. The guide needs at least one dated programme.
+- **Manage uploads** lists timestamps and shortened IDs. A configuration login or a valid configuration session is required. Only delete pairs no longer used by any addon. Deleting a pair removes both source files immediately. Previously delivered stream links and cached programme data may persist.
+- Storage lives under `m3u-uploads` in the instance data folder. Mount persistent writable storage, share it between server replicas, and back up the instance secret separately. Changing the secret makes existing pairs inaccessible. The original files are encrypted at rest. Parsed channel lineups use memory, while the regular XMLTV schedule cache can still store programme data.
+- The configuration stores an opaque pair ID. Copying settings to a different configuration does not copy the files. Protect all manifest links as credentials. Remove pairs before deleting their configuration. Automatic orphan cleanup is pending.
+- On staging, verify the reverse proxy accepts 12 MiB requests on `/api/v1/m3u-uploads`. Exercise anonymous rejection, a second configuration, stale session cookies, restart recovery, quota handling and deletion. Monitor disk usage across configurations.
+
+## Configure a URL source
 
 1. Open the configuration for a test profile and add or edit the built-in **M3U** addon.
 2. In **Playlist**, enter the HTTPS URL of an authorized extended M3U channel list. A single HLS media manifest is a playback URL, not a lineup.
@@ -18,7 +36,7 @@ This revision adds **Guide ID overrides** to the M3U preset. Use it when the cha
 
 ### Preview and correct channels before saving
 
-Open **Preview local files and match channels** in the M3U install or edit dialog. Choose one extended M3U or M3U8 playlist and one XMLTV or gzipped XMLTV file. Select **Check matches**. The preview processes local copies in the browser without requesting any URLs in either file. It does not upload files or replace the configured URLs.
+Open **Upload, preview and match channels** in the M3U install or edit dialog. Choose one extended M3U or M3U8 playlist and one XMLTV or gzipped XMLTV file. Select **Check matches**. The preview processes local copies in the browser without requesting any URLs in either file. It does not upload files or replace the configured URLs.
 
 1. Check the channel and group counts. Multiple stream addresses with the same playlist ID and name count as one channel.
 2. Enable **Only show channels needing review** to find unmatched channels, ambiguous names and channels without IDs. A name shared by more than one guide channel can still produce a match. Review that match before saving.
@@ -64,18 +82,21 @@ Enter `News-Old=news.us`. The expected result is **Local News** in the News grou
 | `packages/core/src/builtins/m3u/matching.test.ts` | Exercise the playlist and XMLTV parsers, mapping precedence, validation and independent filters. |
 | `packages/core/src/builtins/m3u/preview.ts` and `preview.test.ts` | Build a local channel index, flag ambiguous names and apply corrections with the shared matcher. |
 | `packages/frontend/src/components/menu/addons/_components/m3u-preview.tsx` and `addon-modal.tsx` | Load the preview in the M3U dialog, read bounded files and write chosen IDs into the existing form. |
+| `packages/core/src/builtins/m3u/snapshots.ts` and `uploads.ts` | Validate pairs, enforce limits, encrypt files and scope references to the saved configuration. |
+| `packages/server/src/routes/api/m3u-uploads.ts` | Authenticate list, upload and delete requests. No raw download endpoint is exposed. |
+| `packages/frontend/src/components/menu/addons/_components/m3u-storage.tsx` | Select a new or stored pair, manage slots and return to URL mode. |
 
 The built-in manifest path contains URL-safe base64 JSON. Anyone with the path can recover its contents. Treat manifest links and provider URLs as credentials. Exclude them from logs, screenshots, support exports and Git. Use synthetic fixtures in CI.
 
 ## Verification and rollout
 
-Ten focused Node tests passed with synthetic data. Strict TypeScript checks passed for the parser tests and isolated preview component. A separate jsdom smoke test loaded a gzipped guide, searched a target, applied and removed a correction and checked for stream URL exposure. Full workspace compilation, server integration, gzip over HTTP, real streams, Oracle deployment and device playback remain unverified.
+Fourteen focused Node tests passed with synthetic data. Strict TypeScript checks covered the parser, matcher, preview and storage tests. An isolated jsdom and Express check exercised local matching, upload, listing and deletion with simulated credentials. A separate addon check followed an encrypted pair through the manifest and catalog to a current programme and HLS URL, then verified that deletion blocked a cached lookup. These checks used substitutes for database caching and authentication. Full workspace compilation, production authentication, real playback, Oracle deployment and device testing remain outstanding.
 
 From the repository root with the pinned pnpm version, run the following before deployment.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm --filter @aiostreams/core exec node --import tsx --test src/builtins/m3u/matching.test.ts src/builtins/m3u/preview.test.ts
+pnpm --filter @aiostreams/core exec node --import tsx --test src/builtins/m3u/matching.test.ts src/builtins/m3u/preview.test.ts src/builtins/m3u/snapshots.test.ts
 pnpm build
 pnpm --filter @aiostreams/core test
 ```
@@ -91,6 +112,6 @@ Keep default refresh intervals initially. Inspect `BUILTIN_M3U_LINEUP_TTL` and `
 ## Next implementation milestones
 
 1. **Validate production behaviour.** Exercise the install and edit dialogs in a staging build. Compare local preview results with the saved lineup across time zones, multiple guides and cached updates. Test on a low-memory browser before increasing file limits.
-2. **Private source management.** Add authenticated M3U and XMLTV file uploads alongside URL input. Enforce ownership per account, bounded decompression, safe XML handling and destination checks on every redirect. Store provider credentials behind opaque source IDs. Verify that another account cannot read or refresh a source.
+2. **Storage lifecycle.** Add cleanup after configuration deletion, recovery for interrupted writes, total instance quota monitoring and a migration path for source changes. Test under concurrent uploads on the deployment hardware.
 3. **Guide and playback.** Extend the existing Live TV view with a time grid, Now/Next, favourites and a return-to-live action. Keep focus stable during refresh. Use browser HLS support for compatible streams and the native Onda path on Android TV. Test codec, CORS and required-header failures separately. A browser port of the native engine is a separate project.
 4. **Release gate.** Test recovery from network loss and expired links, memory use on 32-bit devices and fast channel changes. Publish a new APK only when Android changes require it. Record the tested server revision, device models and playback results in the release notes.

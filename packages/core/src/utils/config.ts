@@ -1233,7 +1233,19 @@ function validatePreset(preset: PresetObject) {
     );
   }
 
+  const uploaded =
+    preset.type === 'm3u' && preset.options.uploadId !== undefined;
+  if (
+    uploaded &&
+    (typeof preset.options.uploadId !== 'string' ||
+      !/^[0-3]-[a-f0-9]{48}$/.test(preset.options.uploadId) ||
+      preset.options.playlist ||
+      preset.options.guides)
+  ) {
+    throw new Error('Select one uploaded M3U pair or use source URLs.');
+  }
   for (const optionMeta of optionMetas) {
+    if (uploaded && optionMeta.id === 'playlist') continue;
     const optionValue = preset.options[optionMeta.id];
     try {
       preset.options[optionMeta.id] = validateOption(optionMeta, optionValue);

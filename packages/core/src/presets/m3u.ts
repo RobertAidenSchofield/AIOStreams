@@ -1,3 +1,4 @@
+import { m3uUploads } from '../builtins/m3u/uploads.js';
 import { baseOptions, Preset } from './preset.js';
 import { constants, formatDurationAsText } from '../utils/index.js';
 import { config as appConfig } from '../config/index.js';
@@ -99,15 +100,20 @@ export class M3uPreset extends Preset {
     userData: UserData,
     options: Record<string, any>
   ): Promise<Addon[]> {
-    const playlist = String(options.playlist ?? '').trim();
-    if (!isHttpUrl(playlist))
+    const upload = options.uploadId
+      ? m3uUploads().ref(userData.uuid ?? '', String(options.uploadId))
+      : undefined;
+    const playlist = upload ?? String(options.playlist ?? '').trim();
+    if (!upload && !isHttpUrl(playlist))
       throw new Error(
         `${this.METADATA.NAME} needs an http or https playlist address.`
       );
-    const guides = String(options.guides ?? '')
-      .split(/[\s,]+/)
-      .filter(Boolean);
-    if (guides.some((guide) => !isHttpUrl(guide)))
+    const guides = upload
+      ? [upload]
+      : String(options.guides ?? '')
+          .split(/[\s,]+/)
+          .filter(Boolean);
+    if (!upload && guides.some((guide) => !isHttpUrl(guide)))
       throw new Error(
         `${this.METADATA.NAME} needs http or https guide addresses.`
       );

@@ -882,3 +882,43 @@ export type {
   CatalogInfo,
   GDriveTokenResponse,
 };
+
+export async function m3uUploadRequest<T>(
+  uuid: string,
+  password: string | null,
+  operation: 'list' | { playlist: File; guide: File } | { remove: string }
+): Promise<T> {
+  const headers = new Headers(configAuth(uuid, password).headers);
+  headers.set('X-Onda-Upload', '1');
+  if (password === null) headers.set('X-Onda-Config', uuid);
+  const request: RequestInit = {
+    method: 'GET',
+    headers,
+    credentials: 'same-origin',
+  };
+  let url = '/api/v1/m3u-uploads';
+  if (operation !== 'list') {
+    if ('remove' in operation) {
+      url += '/' + encodeURIComponent(operation.remove);
+      request.method = 'DELETE';
+    } else {
+      request.method = 'POST';
+      headers.set('X-Playlist-Bytes', String(operation.playlist.size));
+      request.body = new Blob([operation.playlist, operation.guide], {
+        type: 'application/octet-stream',
+      });
+    }
+  }
+  const response = await fetch(url, request);
+  if (!response.ok)
+    throw new Error(
+      response.status === 409
+        ? 'All four slots are in use. Remove an old upload first.'
+        : response.status === 401
+          ? 'Sign in to this saved configuration again.'
+          : response.status === 413
+            ? 'The server rejected the upload size.'
+            : 'Upload request failed. Check the source files, server limits and connection.'
+    );
+  return response.status === 204 ? (undefined as T) : response.json();
+}

@@ -1,3 +1,4 @@
+import { m3uUploads } from './uploads.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { TextDecoder } from 'node:util';
@@ -44,6 +45,12 @@ export async function* download(
   kind: keyof typeof LIMITS
 ): AsyncGenerator<Buffer> {
   const { timeout, timeoutEnv, maxBytes, maxBytesEnv } = LIMITS[kind]();
+  if (url.startsWith('onda-upload:')) {
+    const bytes = await m3uUploads().read(url, kind, maxBytes);
+    for (let i = 0; i < bytes.length; i += PIECE_BYTES)
+      yield bytes.subarray(i, i + PIECE_BYTES);
+    return;
+  }
   const abort = new AbortController();
   const deadline = AbortSignal.timeout(timeout);
   try {
