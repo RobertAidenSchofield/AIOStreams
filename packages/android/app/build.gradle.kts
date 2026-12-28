@@ -38,9 +38,6 @@ val withOnda = providers.gradleProperty("ondaRoot").isPresent
 val ondaAbis = listOf("armeabi-v7a", "arm64-v8a")
 
 android {
-    sourceSets.getByName("main").kotlin.srcDir(
-        if (withOnda) "src/withOnda/kotlin" else "src/withoutOnda/kotlin"
-    )
     if (withOnda) {
         val root = rootProject.file(providers.gradleProperty("ondaRoot").get())
         val jni = root.resolve("android/app/src/main/jniLibs")
@@ -51,7 +48,6 @@ android {
                 }
             }
         }
-        sourceSets.getByName("main").jniLibs.srcDir(jni)
         defaultConfig.minSdk = 28
     }
     namespace = "io.github.viren070.aiostreams"
@@ -125,6 +121,13 @@ android {
 
 androidComponents {
     onVariants { variant ->
+        variant.sources.kotlin?.addStaticSourceDirectory(
+            if (withOnda) "src/withOnda/kotlin" else "src/withoutOnda/kotlin"
+        )
+        if (withOnda) {
+            val root = rootProject.file(providers.gradleProperty("ondaRoot").get())
+            variant.sources.jniLibs?.addStaticSourceDirectory(root.resolve("android/app/src/main/jniLibs").absolutePath)
+        }
         variant.sources.assets?.addGeneratedSourceDirectory(bundleWebApp, BundleWebApp::output)
     }
 }

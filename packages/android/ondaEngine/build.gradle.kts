@@ -10,7 +10,12 @@ android {
         minSdk = 28
         consumerProguardFiles(engineRoot.resolve("consumer-rules.pro"))
     }
-    sourceSets.getByName("main").kotlin.srcDir(engineRoot.resolve("src/main/java"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.kotlin?.addStaticSourceDirectory(engineRoot.resolve("src/main/java").absolutePath)
+    }
 }
 
 dependencies {
