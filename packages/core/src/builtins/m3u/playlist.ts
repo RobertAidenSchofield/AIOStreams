@@ -52,8 +52,17 @@ const MAX_GUIDES = 128;
 const MAX_CHANNEL_GROUPS = 8;
 const MAX_GROUP_NAME = 100;
 
+// Older browsers supported by the configurator lack URL.parse and URL.canParse.
+function parsedUrl(value: string) {
+  try {
+    return new URL(value);
+  } catch {
+    return undefined;
+  }
+}
+
 export const isHttpUrl = (value: string) =>
-  /^https?:\/\//i.test(value) && URL.canParse(value);
+  /^https?:\/\//i.test(value) && !!parsedUrl(value);
 
 /** Matched only from a name's start, so a long run of name characters stays linear. */
 const ATTRIBUTE =
@@ -170,7 +179,7 @@ export async function parsePlaylist(
         info.media !== 'true' &&
         url.length <= MAX_URL &&
         STREAM.test(url) &&
-        !XTREAM_VOD.test(URL.parse(url)?.pathname ?? '')
+        !XTREAM_VOD.test(parsedUrl(url)?.pathname ?? '')
       ) {
         if (entries.length >= MAX_CHANNELS) {
           capped = true;

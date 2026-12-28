@@ -7,6 +7,8 @@ import MarkdownLite from '../../../shared/markdown-lite';
 import { useMode } from '@/context/mode';
 import { toast } from 'sonner';
 
+const M3uPreview = React.lazy(() => import('./m3u-preview'));
+
 export function AddonModal({
   open,
   onOpenChange,
@@ -137,6 +139,19 @@ export function AddonModal({
             />
           </div>
         ))}
+        {open && presetMetadata?.ID === 'm3u' && (
+          <React.Suspense fallback={<p>Loading guide tools…</p>}>
+            <M3uPreview
+              raw={values.options?.guideOverrides ?? ''}
+              onChange={(guideOverrides) =>
+                setValues((val) => ({
+                  ...val,
+                  options: { ...val.options, guideOverrides },
+                }))
+              }
+            />
+          </React.Suspense>
+        )}
         <Button
           className="w-full mt-2"
           type="submit"
