@@ -1,3 +1,4 @@
+import { localDay, guideScroll } from './guide-time';
 import { t } from '@lingui/core/macro';
 import React from 'react';
 import { BiBell } from 'react-icons/bi';
@@ -17,7 +18,7 @@ const RULER = 32;
 const CHANNEL_COLUMN = 264;
 const PX_PER_MINUTE = 5;
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+
 const HALF_HOUR = 30 * MINUTE;
 const HOUR = 60 * MINUTE;
 const MIN_GAP = 5 * MINUTE;
@@ -107,7 +108,13 @@ function slotsOf(
   for (const p of programmes ?? []) {
     const start = Math.max(startOf(p), dayStart);
     const end = Math.min(endOf(p), dayEnd);
-    if (end <= start || end <= at) continue;
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      end <= start ||
+      end <= at
+    )
+      continue;
     empty(at, start);
     slots.push({ start: Math.max(start, at), end, programme: p });
     at = end;
@@ -128,6 +135,7 @@ export function programmeAt(
  * itself and moves over its data with the keys, so a press reads no boxes.
  */
 export function Guide({
+  compact = false,
   channels,
   total,
   schedules,
@@ -142,6 +150,7 @@ export function Guide({
   reminded,
   className,
 }: {
+  compact?: boolean;
   channels: BaseItemDto[];
   total: number;
   schedules: Map<string, BaseItemDto[]>;
@@ -165,8 +174,9 @@ export function Guide({
     height: 0,
   });
   const openMenu = useOpenItemMenu();
-  const dayEnd = dayStart + DAY;
-  const width = CHANNEL_COLUMN + xOf(dayEnd, dayStart);
+  const dayEnd = localDay(dayStart, 1);
+  const column = compact ? 112 : CHANNEL_COLUMN;
+  const width = column + xOf(dayEnd, dayStart);
   const [keys, setFocus] = useKeyFocus(placed, onFocus);
   const focus = { row: Math.min(keys.row, channels.length - 1), at: keys.at };
 
@@ -211,12 +221,17 @@ export function Guide({
     latestRange.current(first, last);
   }, [first, last]);
 
-  // A day opens on the time the focus is at, which is now for today.
+  // A new placement also handles jumping back to Now within the same day.
   React.useLayoutEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollLeft = Math.max(0, xOf(focus.at - HALF_HOUR, dayStart));
+    if (el)
+      el.scrollLeft = guideScroll(
+        (focus.at - dayStart) / MINUTE,
+        el.clientWidth - column,
+        PX_PER_MINUTE
+      );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dayStart]);
+  }, [dayStart, placed, column]);
 
   const focusChannel = channels[focus.row];
   const focusSlots = slotsOf(
@@ -237,18 +252,21 @@ export function Guide({
     const el = scroller.current;
     if (!el || !el.clientHeight) return;
     const top = focus.row * ROW;
-    const margin = EDGE_ROWS * ROW;
     const visible = el.clientHeight - RULER;
+    const margin =
+      Math.min(EDGE_ROWS, Math.max(0, Math.floor((visible / ROW - 1) / 2))) *
+      ROW;
     if (top - margin < el.scrollTop) el.scrollTop = Math.max(0, top - margin);
     else if (top + ROW + margin > el.scrollTop + visible)
       el.scrollTop = Math.ceil((top + ROW + margin - visible) / ROW) * ROW;
     // Only a programme out of sight moves the time, so up and down keep it.
     const from = xOf(focusSpan.current.start, dayStart);
     const to = xOf(focusSpan.current.end, dayStart);
-    const shown = el.clientWidth - CHANNEL_COLUMN;
-    if (to < el.scrollLeft + EDGE_PX || from > el.scrollLeft + shown - EDGE_PX)
-      el.scrollLeft = Math.max(0, from - EDGE_PX);
-  }, [focus.row, focus.at, dayStart]);
+    const shown = el.clientWidth - column;
+    const edge = Math.min(EDGE_PX, Math.max(0, shown) / 5);
+    if (to < el.scrollLeft + edge || from > el.scrollLeft + shown - edge)
+      el.scrollLeft = Math.max(0, from - edge);
+  }, [focus.row, focus.at, dayStart, column, placed]);
 
   const go = (row: number, at = focus.at) =>
     setFocus({ row: Math.max(0, Math.min(total - 1, row)), at });
@@ -308,6 +326,7 @@ export function Guide({
     const channel = channels[i];
     rows.push(
       <GuideRow
+        column={column}
         key={channel?.Id ?? `loading-${i}`}
         index={i}
         channel={channel}
@@ -346,7 +365,11 @@ export function Guide({
         const channel = at && channels[at.row];
         if (!at || !channel) return;
         go(at.row, at.at);
-        onPlay(channel, programmeAt(schedules.get(channel.Id!), at.at));
+        // Channel labels always tune live, even while browsing a future day.
+        if ((e.target as Element).closest('[data-ui="guide-channel"]'))
+          onPlay(channel);
+        else if (!compact)
+          onPlay(channel, programmeAt(schedules.get(channel.Id!), at.at));
       }}
       onContextMenu={(e) => {
         const at = pointed(e.target);
@@ -362,6 +385,7 @@ export function Guide({
         style={{ width, height: RULER + (total + 1) * ROW }}
       >
         <Ruler
+          column={column}
           dayStart={dayStart}
           left={left}
           right={right}
@@ -375,7 +399,7 @@ export function Guide({
             aria-hidden
             className="pointer-events-none absolute z-[1] w-0.5 bg-red-500"
             style={{
-              left: CHANNEL_COLUMN + nowX,
+              left: column + nowX,
               top: RULER,
               height: total * ROW,
             }}
@@ -387,12 +411,14 @@ export function Guide({
 }
 
 const Ruler = React.memo(function Ruler({
+  column,
   dayStart,
   left,
   right,
   nowX,
   now,
 }: {
+  column: number;
   dayStart: number;
   left: number;
   right: number;
@@ -400,7 +426,8 @@ const Ruler = React.memo(function Ruler({
   now: number;
 }) {
   const marks: React.ReactNode[] = [];
-  for (let at = dayStart; at < dayStart + DAY; at += HALF_HOUR) {
+  const dayEnd = localDay(dayStart, 1);
+  for (let at = dayStart; at < dayEnd; at += HALF_HOUR) {
     const x = xOf(at, dayStart);
     if (x + xOf(dayStart + HALF_HOUR, dayStart) < left || x > right) continue;
     const underNow =
@@ -411,7 +438,7 @@ const Ruler = React.memo(function Ruler({
       <span
         key={at}
         className="absolute top-0 flex h-full items-center border-s border-white/10 ps-2 text-xs tabular-nums text-[--muted]"
-        style={{ left: CHANNEL_COLUMN + x }}
+        style={{ left: column + x }}
       >
         <span className={cn(underNow && 'invisible')}>{clockTime(at)}</span>
       </span>
@@ -428,14 +455,14 @@ const Ruler = React.memo(function Ruler({
         <span
           data-ui="guide-now-time"
           className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-500 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-white"
-          style={{ left: CHANNEL_COLUMN + nowX + 1 }}
+          style={{ left: column + nowX + 1 }}
         >
           {clockTime(now)}
         </span>
       )}
       <div
         className="sticky start-0 z-[1] h-full bg-[--background]"
-        style={{ width: CHANNEL_COLUMN }}
+        style={{ width: column }}
       />
     </div>
   );
@@ -445,6 +472,7 @@ const GuideRow = React.memo(function GuideRow({
   index,
   channel,
   programmes,
+  column,
   dayStart,
   left,
   right,
@@ -456,6 +484,7 @@ const GuideRow = React.memo(function GuideRow({
   index: number;
   channel: BaseItemDto | undefined;
   programmes: BaseItemDto[] | undefined;
+  column: number;
   dayStart: number;
   left: number;
   right: number;
@@ -466,7 +495,7 @@ const GuideRow = React.memo(function GuideRow({
   reminded: ReadonlySet<string>;
 }) {
   const { client } = useSession();
-  const dayEnd = dayStart + DAY;
+  const dayEnd = localDay(dayStart, 1);
   const logo = channel && posterUrl(client, channel, { maxWidth: 96 });
   const cells: React.ReactNode[] = [];
   for (const { start, end, programme: p } of channel
@@ -508,7 +537,7 @@ const GuideRow = React.memo(function GuideRow({
         )}
         style={
           {
-            left: `calc(${CHANNEL_COLUMN + 2}px + ${from})`,
+            left: `calc(${column + 2}px + ${from})`,
             width: `calc(${x + w - 4}px - ${from})`,
             '--x': from,
             '--w': `${w}px`,
@@ -552,9 +581,23 @@ const GuideRow = React.memo(function GuideRow({
         data-ui="guide-channel"
         data-row={index}
         className="sticky start-0 z-[2] flex h-full items-center gap-2 bg-[--background] pe-2"
-        style={{ width: CHANNEL_COLUMN }}
+        style={{ width: column }}
       >
-        {channel ? (
+        {channel && column < CHANNEL_COLUMN ? (
+          <div className="min-w-0 px-1">
+            <span
+              className={cn(
+                'text-xs tabular-nums',
+                playing ? 'text-brand-400' : 'text-[--muted]'
+              )}
+            >
+              {channel.ChannelNumber}
+            </span>
+            <p className="line-clamp-2 text-xs font-semibold [overflow-wrap:anywhere]">
+              {channel.Name}
+            </p>
+          </div>
+        ) : channel ? (
           <>
             <span className="w-8 flex-none text-end text-xs tabular-nums text-[--muted]">
               {channel.ChannelNumber}

@@ -1,3 +1,4 @@
+import { scores } from './scores.js';
 import { Router, type Request } from 'express';
 import {
   buildChannelItem,
@@ -120,6 +121,22 @@ router.get(
       IsEnabled: live,
       EnabledUsers: live ? [ctx.userId] : [],
     });
+  })
+);
+
+router.get(
+  '/LiveTv/Scores',
+  jf(async (req, res) => {
+    try {
+      const games = scores(qs(req, 'league') ?? '', qs(req, 'date') ?? '');
+      if (!games) {
+        res.status(400).json({ Message: 'Unknown league or date' });
+        return;
+      }
+      res.json(await games);
+    } catch {
+      res.status(502).json({ Message: 'Scores temporarily unavailable' });
+    }
   })
 );
 

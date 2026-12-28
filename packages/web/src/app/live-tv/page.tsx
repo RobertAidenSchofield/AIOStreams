@@ -50,7 +50,8 @@ import {
   PageHeader,
   PageMessage,
 } from '@/components/shell/page';
-import { FilterChip } from '@/components/filter-bar';
+import { localDay, dayOffsets } from './_components/guide-time';
+import { BarButton, FilterChip } from '@/components/filter-bar';
 import { PillTabs } from '@/components/pill-tabs';
 import type { MenuSection } from '@/components/option-menu';
 import { TitlePicker } from '@/components/shell/title-picker';
@@ -67,13 +68,11 @@ import {
 } from './_components/channel-details';
 import { Guide, GuidePlaceholder, programmeAt } from './_components/guide';
 
+const SportsHub = React.lazy(() => import('./_components/sports-hub'));
 const WIDE = '(min-width: 1024px)';
 const OWN_GROUPS = new Set([FAVOURITES, RECENT, ALL]);
 /** How many more pages a typed number, or a return, loads to find its channel. */
 const NUMBER_PAGES = 20;
-const DAY_MS = 86_400_000;
-/** The days ahead the guide offers, as far as servers keep programmes. */
-const GUIDE_DAYS = 7;
 /** Moving through the list waits this long before the details follow. */
 const DETAILS_DELAY_MS = 150;
 
@@ -83,25 +82,11 @@ const PAGE = cn(
   FIT_WINDOW
 );
 
-const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
-
 function dayName(offset: number, dayStart: number): string {
   if (offset === 0) return t`Today`;
   if (offset === 1) return t`Tomorrow`;
   if (offset === -1) return t`Yesterday`;
   return dayLabel(new Date(dayStart).toISOString());
-}
-
-/** Days from today the guide covers, by the server's range where it has one. */
-function dayOffsets(
-  today: number,
-  range: { from: number; to: number } | undefined
-): number[] {
-  const count = (from: number, to: number) => Math.round((to - from) / DAY_MS);
-  const back =
-    range && range.from < today ? count(midnight(range.from), today) : 0;
-  const ahead = range && range.to > today ? count(today, range.to) : GUIDE_DAYS;
-  return Array.from({ length: back + ahead }, (_, i) => i - back);
 }
 
 export function LiveTvPage({
@@ -111,6 +96,7 @@ export function LiveTvPage({
   group?: string;
   view?: string;
 }) {
+  const [hub, setHub] = React.useState<'scores' | 'choose' | null>(null);
   const view = useLiveTvView();
   const { groups, isLoading: groupsLoading } = useChannelGroups();
   const wanted = requested ?? lastGroup();
@@ -134,11 +120,11 @@ export function LiveTvPage({
   const wide = useMediaQuery(WIDE);
   const picker = useVersionPicker();
 
-  // The grid wants a wide screen, and is a TV's only once measured on one.
+  // Keep the compact channel list as the default on phones and TV remotes.
   const shownView: LiveView =
     requestedView === 'guide' || requestedView === 'list'
       ? requestedView
-      : (lastView() ?? (tvLayout() ? 'list' : 'guide'));
+      : (lastView() ?? (!wide || tvLayout() ? 'list' : 'guide'));
   // Without a guide every row would be empty. A guide catalog marks the view, and
   // programmes from channels' own metas show on the lineup's first page.
   const lineupStart = useChannelPages(ALL, { enabled: !!view.data });
@@ -146,7 +132,7 @@ export function LiveTvPage({
     (view.data as { aiostreams?: { guide?: boolean } } | null | undefined)
       ?.aiostreams?.guide === true ||
     !!lineupStart.data?.pages[0]?.Items?.some((c) => c.CurrentProgram);
-  const guide = wide && shownView === 'guide' && hasGuide;
+  const guide = shownView === 'guide' && hasGuide;
   const guideRange = useGuideRange().data;
   const reminders = useReminders();
   const reminded = React.useMemo(
@@ -154,10 +140,8 @@ export function LiveTvPage({
     [reminders.list]
   );
   const [dayOffset, setDayOffset] = React.useState(0);
-  const today = midnight(now);
-  const dayStart = new Date(today).setDate(
-    new Date(today).getDate() + dayOffset
-  );
+  const today = localDay(now);
+  const dayStart = localDay(today, dayOffset);
   const [at, setAt] = React.useState(now);
 
   const [active, setActive] = React.useState(0);
@@ -176,9 +160,21 @@ export function LiveTvPage({
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- only a jump or another view moves the keys
   const focusFrom = React.useMemo(() => ({ row: active, at }), [jumps, guide]);
+  const previousDay = React.useRef(today);
+  React.useEffect(() => {
+    if (previousDay.current === today) return;
+    previousDay.current = today;
+    // When the local date changes, keep the focus inside the new query window.
+    place(active, new Date(now).setDate(new Date(now).getDate() + dayOffset));
+  });
   const follow = (row: number, time = at) => {
     rememberChannel(channels[row]?.Id);
     clearTimeout(following.current);
+    if (guide && !wide) {
+      setActive(row);
+      setAt(time);
+      return;
+    }
     following.current = setTimeout(() => {
       setActive(row);
       setAt(time);
@@ -228,7 +224,7 @@ export function LiveTvPage({
   }, [pages.data, group]);
 
   const { schedules, onRange, range } = useRowSchedules(channels, {
-    ...(guide && { from: dayStart, to: dayStart + DAY_MS }),
+    ...(guide && { from: dayStart, to: localDay(dayStart, 1) }),
     pinned: active,
   });
   React.useEffect(() => {
@@ -251,7 +247,7 @@ export function LiveTvPage({
   const shownProgrammes = shown ? schedules.get(shown.Id!) : undefined;
 
   const play = (channel: BaseItemDto) => {
-    if (canPreview())
+    if (canPreview() && (!guide || wide))
       playDocked({
         itemId: channel.Id!,
         sourceId: lastVersions.get(channel.Id!)?.id ?? '',
@@ -298,7 +294,7 @@ export function LiveTvPage({
   };
   const numbers = useNumberEntry(goToNumber, (text) => toast(text));
   useAction('player.jump', (digit) => {
-    if (isTextField(document.activeElement)) return false;
+    if (hub || isTextField(document.activeElement)) return false;
     numbers.type(digit);
   });
   // The guide and the list keep their keys from the actions, digits with them.
@@ -309,7 +305,7 @@ export function LiveTvPage({
     numbers.type(e.key);
   };
   const fromStart = (programme: BaseItemDto) => {
-    if (canPreview())
+    if (canPreview() && (!guide || wide))
       playDocked({ itemId: programme.Id!, sourceId: '', startMs: 0 });
     else picker.play(programme);
   };
@@ -345,6 +341,30 @@ export function LiveTvPage({
           </p>
         </LuffyError>
       </PageMessage>
+    );
+
+  if (hub)
+    return (
+      <div className={PAGE} data-ui="live-sports">
+        <React.Suspense
+          fallback={
+            <BarButton onClick={() => setHub(null)}>{t`Live TV`}</BarButton>
+          }
+        >
+          <SportsHub
+            initial={hub}
+            exit={() => {
+              setHub(null);
+              place(active, at);
+              requestAnimationFrame(focusChannels);
+            }}
+            play={(channel) => {
+              rememberChannel(channel.Id);
+              picker.play(channel);
+            }}
+          />
+        </React.Suspense>
+      </div>
     );
 
   const loading = pages.isLoading || view.isLoading;
@@ -384,7 +404,7 @@ export function LiveTvPage({
   // Another day opens at the same time of day.
   const nowOn = (offset: number) =>
     new Date(now).setDate(new Date(now).getDate() + offset);
-  const viewSwitch = wide && hasGuide && (
+  const viewSwitch = hasGuide && (
     <PillTabs
       pick="press"
       name="live-view"
@@ -426,24 +446,39 @@ export function LiveTvPage({
         )
       }
       bar={
-        (viewSwitch || guide) && (
-          <>
-            {viewSwitch}
-            {guide && (
-              <FilterChip
-                name="day"
-                label={t`Day`}
-                bare
-                sections={[{ options: days }]}
-                value={dayOffset}
-                onChange={(offset) => {
-                  setDayOffset(offset);
-                  place(active, nowOn(offset));
-                }}
-              />
-            )}
-          </>
-        )
+        <>
+          {viewSwitch}
+          {guide && (
+            <BarButton
+              aria-label={t`Jump to now`}
+              onClick={() => {
+                setDayOffset(0);
+                place(active, now);
+                focusChannels();
+              }}
+            >
+              <span className="size-2 rounded-full bg-red-500" aria-hidden />
+              <Trans>Now</Trans>
+            </BarButton>
+          )}
+          {guide && (
+            <FilterChip
+              name="day"
+              label={t`Day`}
+              bare
+              sections={[{ options: days }]}
+              value={dayOffset}
+              onChange={(offset) => {
+                setDayOffset(offset);
+                place(active, nowOn(offset));
+              }}
+            />
+          )}
+          <BarButton
+            onClick={() => setHub('scores')}
+          >{t`Match scores`}</BarButton>
+          <BarButton onClick={() => setHub('choose')}>{t`Multiview`}</BarButton>
+        </>
       }
     />
   );
@@ -455,45 +490,95 @@ export function LiveTvPage({
         ref={root}
         data-ui="live-tv"
         data-view="guide"
-        className={PAGE}
+        className={cn(
+          PAGE,
+          !wide &&
+            'gap-2 [&_[data-ui=page-header]]:gap-1 [&_[data-ui=page-title]]:text-xl [@media(max-height:30rem)]:pt-1'
+        )}
         onKeyDown={onDigit}
       >
         {numberShown}
-        <div
-          data-ui="live-top"
-          // Never less than the header and a programme's details with their buttons take.
-          className="flex h-[max(min(40%,22rem),17rem)] flex-none gap-6"
-        >
-          <div className="flex min-w-0 flex-1 flex-col gap-5">
+        {!wide ? (
+          <>
             {header}
             {shown && (
-              <ProgrammeDetails
-                className="min-h-0 flex-1"
-                channel={shown}
-                programme={programme}
-                now={now}
-                playing={docked && playingId === shown.Id}
-                onWatch={() => watch(shown)}
-                onFromStart={() => programme && fromStart(programme)}
-                reminded={reminders.has(programme?.Id)}
-                onRemind={() => programme && remind(programme)}
-              />
+              <div
+                data-ui="programme-details"
+                className="flex min-w-0 items-center gap-2"
+              >
+                <div className="min-w-0 flex-1" aria-live="polite">
+                  <p className="truncate text-xs text-[--muted]">
+                    {shown.Name}{' '}
+                    {programme?.StartDate && airTime(programme.StartDate)}
+                  </p>
+                  <p className="truncate font-semibold">
+                    {programme?.Name ?? t`No programme information`}
+                  </p>
+                </div>
+                {!programme ||
+                (startOf(programme) <= now && now < endOf(programme)) ? (
+                  <BarButton onClick={() => watch(shown)}>
+                    {docked && playingId === shown.Id
+                      ? t`Full screen`
+                      : t`Watch`}
+                  </BarButton>
+                ) : startOf(programme) > now ? (
+                  <BarButton
+                    aria-pressed={reminders.has(programme.Id)}
+                    onClick={() => remind(programme)}
+                  >
+                    {reminders.has(programme.Id)
+                      ? t`Reminder set`
+                      : t`Remind me`}
+                  </BarButton>
+                ) : caughtUp(programme) ? (
+                  <BarButton
+                    onClick={() => fromStart(programme)}
+                  >{t`Play`}</BarButton>
+                ) : null}
+              </div>
             )}
+          </>
+        ) : (
+          <div
+            data-ui="live-top"
+            // Never less than the header and a programme's details with their buttons take.
+            className="flex h-[max(min(40%,22rem),17rem)] flex-none gap-6"
+          >
+            <div className="flex min-w-0 flex-1 flex-col gap-5">
+              {header}
+              {shown && (
+                <ProgrammeDetails
+                  className="min-h-0 flex-1"
+                  channel={shown}
+                  programme={programme}
+                  now={now}
+                  playing={docked && playingId === shown.Id}
+                  onWatch={() => watch(shown)}
+                  onFromStart={() => programme && fromStart(programme)}
+                  reminded={reminders.has(programme?.Id)}
+                  onRemind={() => programme && remind(programme)}
+                />
+              )}
+            </div>
+            <Preview
+              channel={shown}
+              programme={programme}
+              playing={docked}
+              onPress={() =>
+                docked ? expandPlayback() : shown && watch(shown)
+              }
+              className="h-full w-auto flex-none"
+            />
           </div>
-          <Preview
-            channel={shown}
-            programme={programme}
-            playing={docked}
-            onPress={() => (docked ? expandPlayback() : shown && watch(shown))}
-            className="h-full w-auto flex-none"
-          />
-        </div>
+        )}
         {loading ? (
           <GuidePlaceholder className="min-h-0 flex-1" />
         ) : (
           empty || (
             <div data-nav-start className="flex min-h-0 flex-1 flex-col pb-4">
               <Guide
+                compact={!wide}
                 className="min-h-0 flex-1"
                 channels={channels}
                 total={Math.max(total, channels.length)}

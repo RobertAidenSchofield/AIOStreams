@@ -111,6 +111,7 @@ const MAX_PENDING = 256 * 1024;
 const TEXT = new Set([
   'display-name',
   'title',
+  'sub-title',
   'desc',
   'category',
   'episode-num',
@@ -123,6 +124,7 @@ export async function readXmltv(
   let buf = '';
   let channel: XmltvChannel | undefined;
   let programme: XmltvProgramme | undefined;
+  let subtitle = '';
   let skipping = false;
   /** The element whose text is being read, its text and attributes. */
   let reading: string | undefined;
@@ -179,6 +181,7 @@ export async function readXmltv(
           channel.names.push(value);
       } else if (programme && value) {
         if (name === 'title') programme.title ||= value;
+        else if (name === 'sub-title') subtitle ||= value;
         else if (name === 'desc') programme.desc ||= value;
         else if (
           name === 'category' &&
@@ -201,8 +204,15 @@ export async function readXmltv(
       if (channel.id) handler.channel(channel);
       channel = undefined;
     } else if (name === 'programme') {
-      if (programme && Number.isFinite(programme.start))
+      if (programme && Number.isFinite(programme.start)) {
+        // Sports feeds often put the competition in title and the teams in sub-title.
+        if (subtitle && !programme.title.includes(subtitle))
+          programme.title = [programme.title, subtitle]
+            .filter(Boolean)
+            .join(' · ');
         handler.programme(programme);
+      }
+      subtitle = '';
       programme = undefined;
       skipping = false;
     }
