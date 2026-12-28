@@ -34,7 +34,8 @@ val bundleWebApp = tasks.register<BundleWebApp>("bundleWebApp") {
 
 val inspectable = providers.gradleProperty("aiostreams.inspectable").map(String::toBoolean).getOrElse(false)
 
-val withOnda = findProject(":ondaEngine") != null
+val withOnda = providers.gradleProperty("ondaRoot").isPresent
+val ondaAbis = listOf("armeabi-v7a", "arm64-v8a")
 
 android {
     sourceSets.getByName("main").kotlin.srcDir(
@@ -43,8 +44,12 @@ android {
     if (withOnda) {
         val root = rootProject.file(providers.gradleProperty("ondaRoot").get())
         val jni = root.resolve("android/app/src/main/jniLibs")
-        require(jni.resolve("arm64-v8a/libAetherNative.so").isFile()) {
-            "Build the Onda arm64 native libraries before assembling the Android TV app."
+        for (abi in ondaAbis) {
+            for (library in listOf("libAetherNative.so", "libc++_shared.so")) {
+                require(jni.resolve("$abi/$library").length() > 0L) {
+                    "Missing $abi/$library. Run the Onda native build for both ARM targets."
+                }
+            }
         }
         sourceSets.getByName("main").jniLibs.srcDir(jni)
         defaultConfig.minSdk = 28
@@ -71,7 +76,7 @@ android {
         abi {
             isEnable = true
             reset()
-            if (withOnda) include("arm64-v8a") else include(*shippedAbis.toTypedArray())
+            if (withOnda) include(*ondaAbis.toTypedArray()) else include(*shippedAbis.toTypedArray())
             isUniversalApk = false
         }
     }
@@ -96,8 +101,8 @@ android {
     buildTypes {
         debug {
             // Beside a released copy, which a differently signed build can't replace.
-            applicationIdSuffix = ".debug"
-            resValue("string", "app_name", "AIOStreams Debug")
+            applicationIdSuffix = if (withOnda) ".onda.debug" else ".debug"
+            resValue("string", "app_name", if (withOnda) "AIOStreams Onda" else "AIOStreams Debug")
             val webUrl = providers.gradleProperty("aiostreams.webUrl").getOrElse("")
             buildConfigField("String", "WEB_URL", "\"$webUrl\"")
         }

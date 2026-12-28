@@ -6,13 +6,14 @@ This branch links an external Onda-Player checkout. It contains the integration 
 
 Use JDK 21 for Onda, Android SDK 37.2, the Android NDK and the Rust tools listed in README.md. Follow Onda-Player's toolchain setup for its Swift Android SDK and FFmpeg. Use a separate checkout outside this repository. The Swift package on its own is insufficient. The wrapper under android/engine links to the shared Swift code through JNI.
 
-Set ONDA_ROOT to the absolute path of the Onda-Player checkout. From the AIOStreams repository root, after installing the project dependencies, run the following. The FFmpeg step can be skipped if a matching arm64 build exists.
+Set ONDA_ROOT to the absolute path of the Onda-Player checkout. From the AIOStreams repository root, after installing the project dependencies, run the following. The FFmpeg step can be skipped if matching FFmpeg builds exist for both ARM targets.
 
 ```sh
 set -eu
 : "${ONDA_ROOT:?Set ONDA_ROOT to the Onda-Player checkout}"
 (
   cd "$ONDA_ROOT"
+  bash android/ffmpeg/build-ffmpeg-android.sh armeabi-v7a
   bash android/ffmpeg/build-ffmpeg-android.sh arm64-v8a
   bash android/scripts/build-native.sh release
 )
@@ -20,10 +21,11 @@ test -s "$ONDA_ROOT/android/app/src/main/jniLibs/arm64-v8a/libAetherNative.so"
 LEAVE_OUT=webgpu-player,wasm pnpm -F @aiostreams/web build:standalone
 cd packages/android
 ./gradlew -PondaRoot="$ONDA_ROOT" :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
+adb install -r "app/build/outputs/apk/debug/app-$abi-debug.apk"
 ```
 
-The Onda configuration targets arm64-v8a and Android 9 or newer. Without the property, the standard app keeps its original targets. If the native library lacks engine symbols, the app hides Onda and uses the original players. Check the Engine setting and the statistics overlay to confirm which path actually handles a file.
+The Onda configuration targets armeabi-v7a (32-bit ARM with NEON) and arm64-v8a, on Android 9 or newer. Without the property, the standard app keeps its original targets. If the native library lacks engine symbols, the app hides Onda and uses the original players. Check the Engine setting and the statistics overlay to confirm which path actually handles a file.
 
 ## Playback behavior
 
@@ -40,4 +42,4 @@ kotlinc app/src/main/kotlin/io/github/viren070/aiostreams/EngineOrder.kt checks/
 java -jar /tmp/engine-order.jar
 ```
 
-Before release, build both configurations. On an arm64 TV test authenticated VOD and live streams, switching tracks, sidecar subtitles, seek and resume, Home and Back, live reconnect, unsupported formats, and repeated player changes. Confirm the statistics label distinguishes native Onda from its Media3 fallback. Verify native dependency packaging and licensing before redistribution.
+Before release, build both configurations. On both 32-bit and 64-bit TVs test authenticated VOD and live streams, switching tracks, sidecar subtitles, seek and resume, Home and Back, live reconnect, unsupported formats, and repeated player changes. Confirm the statistics label distinguishes native Onda from its Media3 fallback. Verify native dependency packaging and licensing before redistribution.
