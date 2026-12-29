@@ -546,6 +546,10 @@ msgstr "Account and server"
 msgid "Actions"
 msgstr "Actions"
 
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Active"
+msgstr "Active"
+
 #: src/app/history/page.tsx
 #: src/app/home/page.tsx
 #: src/app/settings/apps.tsx
@@ -561,6 +565,10 @@ msgstr "Activity"
 #: src/features/community/browser.tsx
 msgid "Add"
 msgstr "Add"
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Add ({count}/{max})"
+msgstr "Add ({count}/{max})"
 
 #: src/app/settings/_components/version-settings.tsx
 msgid "Add a badge"
@@ -602,6 +610,10 @@ msgstr "Add another language"
 #: src/components/media/no-catalogs.tsx
 msgid "Add catalogs to your configuration, then refresh."
 msgstr "Add catalogs to your configuration, then refresh."
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Add channel"
+msgstr "Add channel"
 
 #: src/app/item/_components/actions.tsx
 #: src/app/live-tv/_components/channel-details.tsx
@@ -682,8 +694,8 @@ msgid "Ahead"
 msgstr "Ahead"
 
 #: src/app.tsx
-msgid "AIOStreams · Local IPTV"
-msgstr "AIOStreams · Local IPTV"
+#~ msgid "AIOStreams · Local IPTV"
+#~ msgstr "AIOStreams · Local IPTV"
 
 #: src/lib/i18n.ts
 msgid "AIOStreams is a solo project built and maintained by me in my free time. If you find it useful, please consider supporting my work. Your donation helps me keep the project alive and improve it for everyone!"
@@ -1320,6 +1332,7 @@ msgstr "Clear rating"
 msgid "Clear selection"
 msgstr "Clear selection"
 
+#: src/app/live-tv/_components/multiview.tsx
 #: src/components/shell/crash-report.tsx
 #: src/components/shell/window-controls.tsx
 #: src/features/player/mini-player.tsx
@@ -2028,8 +2041,8 @@ msgid "Edit"
 msgstr "Edit"
 
 #: src/app/live-tv/_components/sports-hub.tsx
-msgid "Edit channels"
-msgstr "Edit channels"
+#~ msgid "Edit channels"
+#~ msgstr "Edit channels"
 
 #: src/app/live-tv/_components/native-sources.tsx
 msgid "Edit IPTV source"
@@ -2153,6 +2166,10 @@ msgstr "Everything"
 msgid "Everything unwatched"
 msgstr "Everything unwatched"
 
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Exit"
+msgstr "Exit"
+
 #: src/components/shell/window-controls.tsx
 #: src/features/player/options.tsx
 msgid "Exit full screen"
@@ -2167,8 +2184,8 @@ msgid "ExoPlayer, which uses less battery, and mpv for a video this device has n
 msgstr "ExoPlayer, which uses less battery, and mpv for a video this device has no decoder for."
 
 #: src/app/live-tv/_components/multiview.tsx
-msgid "Expand"
-msgstr "Expand"
+#~ msgid "Expand"
+#~ msgstr "Expand"
 
 #: src/app/history/page.tsx
 msgid "Export"
@@ -2283,6 +2300,14 @@ msgstr "Floating"
 #: src/app/settings/interface.tsx
 msgid "Floating pills"
 msgstr "Floating pills"
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Focus"
+msgstr "Focus"
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Focus view"
+msgstr "Focus view"
 
 #: src/app/settings/downloads.tsx
 msgid "Folder"
@@ -2417,6 +2442,14 @@ msgstr "Green"
 #: src/lib/i18n.ts
 msgid "Grey"
 msgstr "Grey"
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Grid"
+msgstr "Grid"
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Grid view"
+msgstr "Grid view"
 
 #: src/app/live-tv/page.tsx
 #: src/app/settings/_components/version-settings.tsx
@@ -2850,6 +2883,10 @@ msgid "Later"
 msgstr "Later"
 
 #: src/app/live-tv/_components/sports-hub.tsx
+msgid "Launch Multiview"
+msgstr "Launch Multiview"
+
+#: src/app/live-tv/_components/sports-hub.tsx
 msgid "League"
 msgstr "League"
 
@@ -2942,8 +2979,8 @@ msgid "List only my languages"
 msgstr "List only my languages"
 
 #: src/app/live-tv/_components/multiview.tsx
-msgid "Listen"
-msgstr "Listen"
+#~ msgid "Listen"
+#~ msgstr "Listen"
 
 #: src/app/search/page.tsx
 msgid "Listening…"
@@ -2961,6 +2998,10 @@ msgstr "Lists versions this device downloads from usenet itself, from the server
 msgid "Live"
 msgstr "Live"
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Live stream"
+msgstr "Live stream"
+
 #: src/app/home/page.tsx
 #: src/app/live-tv/_components/sports-hub.tsx
 #: src/app/live-tv/page.tsx
@@ -2974,6 +3015,7 @@ msgstr "Live TV"
 msgid "Live TV / IPTV"
 msgstr "Live TV / IPTV"
 
+#: src/app/live-tv/_components/multiview.tsx
 #: src/app/live-tv/_components/sports-hub.tsx
 msgid "Load more channels"
 msgstr "Load more channels"
@@ -2991,6 +3033,7 @@ msgstr "Loading channels…"
 msgid "Loading scores…"
 msgstr "Loading scores…"
 
+#: src/app/live-tv/_components/multiview.tsx
 #: src/app/settings/_components/pack-list.tsx
 #: src/app/settings/streaming.tsx
 msgid "Loading…"
@@ -3002,16 +3045,16 @@ msgstr "Local file"
 
 #: src/app.tsx
 #: src/app/servers/page.tsx
-msgid "Local IPTV"
-msgstr "Local IPTV"
+#~ msgid "Local IPTV"
+#~ msgstr "Local IPTV"
 
 #: src/app/servers/page.tsx
-msgid "Local IPTV · Onda"
-msgstr "Local IPTV · Onda"
+#~ msgid "Local IPTV · Onda"
+#~ msgstr "Local IPTV · Onda"
 
 #: src/app/servers/page.tsx
-msgid "Local IPTV (Onda)"
-msgstr "Local IPTV (Onda)"
+#~ msgid "Local IPTV (Onda)"
+#~ msgstr "Local IPTV (Onda)"
 
 #: src/features/player/controls.tsx
 msgid "Lock screen"
@@ -3055,8 +3098,8 @@ msgid "M3U / M3U8 URL or local file"
 msgstr "M3U / M3U8 URL or local file"
 
 #: src/app/servers/page.tsx
-msgid "M3U, Xtream, XMLTV guide & native Multiview on this device — no server required."
-msgstr "M3U, Xtream, XMLTV guide & native Multiview on this device — no server required."
+#~ msgid "M3U, Xtream, XMLTV guide & native Multiview on this device — no server required."
+#~ msgstr "M3U, Xtream, XMLTV guide & native Multiview on this device — no server required."
 
 #: src/app/settings/player.tsx
 msgid "macOS draws the video, using less power, and shows Dolby Vision itself. Shaders and mpv's picture options do not apply."
@@ -3069,6 +3112,18 @@ msgstr "Magenta"
 #: src/app/settings/audio.tsx
 msgid "Main"
 msgstr "Main"
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Main · "
+msgstr "Main · "
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Main screen"
+msgstr "Main screen"
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Make main"
+msgstr "Make main"
 
 #: src/app.tsx
 msgid "Manage servers"
@@ -3258,7 +3313,6 @@ msgstr "mpv inside this window, with this app's controls and playback settings. 
 msgid "mpv.conf, input.conf, scripts and shaders in this folder apply to the built-in mpv."
 msgstr "mpv.conf, input.conf, scripts and shaders in this folder apply to the built-in mpv."
 
-#: src/app/live-tv/_components/sports-hub.tsx
 #: src/app/live-tv/page.tsx
 msgid "Multiview"
 msgstr "Multiview"
@@ -3420,6 +3474,10 @@ msgstr "No device is waiting with that code."
 msgid "No episodes to download there"
 msgstr "No episodes to download there"
 
+#: src/app/live-tv/_components/multiview.tsx
+msgid "No favourite channels yet"
+msgstr "No favourite channels yet"
+
 #: src/app/favourites/page.tsx
 msgid "No favourite channels yet."
 msgstr "No favourite channels yet."
@@ -3448,6 +3506,10 @@ msgstr "No listing names both teams near kickoff. Try the channel list."
 #: src/app/live-tv/_components/native-sources.tsx
 msgid "No local IPTV sources configured yet. Add an M3U playlist or Xtream Codes login above to stream natively with Onda Engine."
 msgstr "No local IPTV sources configured yet. Add an M3U playlist or Xtream Codes login above to stream natively with Onda Engine."
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "No matching channels"
+msgstr "No matching channels"
 
 #: src/features/party/chat.tsx
 msgid "No messages yet. Say hello."
@@ -3860,12 +3922,12 @@ msgid "Open link"
 msgstr "Open link"
 
 #: src/app/servers/page.tsx
-msgid "Open Local IPTV"
-msgstr "Open Local IPTV"
+#~ msgid "Open Local IPTV"
+#~ msgstr "Open Local IPTV"
 
 #: src/app/servers/page.tsx
-msgid "Open Local IPTV (Onda Engine)"
-msgstr "Open Local IPTV (Onda Engine)"
+#~ msgid "Open Local IPTV (Onda Engine)"
+#~ msgstr "Open Local IPTV (Onda Engine)"
 
 #: src/lib/i18n.ts
 msgid "Open main menu"
@@ -4200,7 +4262,6 @@ msgstr "Pink"
 #: src/app/item/_components/header.tsx
 #: src/app/item/_components/no-details.tsx
 #: src/app/live-tv/_components/channel-details.tsx
-#: src/app/live-tv/_components/multiview.tsx
 #: src/app/live-tv/page.tsx
 #: src/components/media/hero.tsx
 #: src/components/media/item-menu.tsx
@@ -4754,6 +4815,7 @@ msgstr "Reminder removed"
 msgid "Reminder set"
 msgstr "Reminder set"
 
+#: src/app/live-tv/_components/multiview.tsx
 #: src/app/live-tv/_components/native-sources.tsx
 #: src/app/live-tv/_components/sports-hub.tsx
 #: src/app/search/page.tsx
@@ -4782,8 +4844,8 @@ msgid "Remove {term}"
 msgstr "Remove {term}"
 
 #: src/app/live-tv/_components/multiview.tsx
-msgid "Remove channel"
-msgstr "Remove channel"
+#~ msgid "Remove channel"
+#~ msgstr "Remove channel"
 
 #: src/app/item/_components/actions.tsx
 #: src/app/live-tv/_components/channel-details.tsx
@@ -5105,8 +5167,16 @@ msgid "Search by voice"
 msgstr "Search by voice"
 
 #: src/app/live-tv/_components/sports-hub.tsx
-msgid "Search loaded channels or current programmes"
-msgstr "Search loaded channels or current programmes"
+msgid "Search channels, numbers, or current shows…"
+msgstr "Search channels, numbers, or current shows…"
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Search channels…"
+msgstr "Search channels…"
+
+#: src/app/live-tv/_components/sports-hub.tsx
+#~ msgid "Search loaded channels or current programmes"
+#~ msgstr "Search loaded channels or current programmes"
 
 #: src/features/community/browser.tsx
 msgid "Search names, summaries and authors"
@@ -5133,8 +5203,8 @@ msgid "Searching the local guide…"
 msgstr "Searching the local guide…"
 
 #: src/app/live-tv/_components/sports-hub.tsx
-msgid "Searching the programme guide…"
-msgstr "Searching the programme guide…"
+#~ msgid "Searching the programme guide…"
+#~ msgstr "Searching the programme guide…"
 
 #: src/features/player/pause-screen.tsx
 #: src/lib/format.ts
@@ -5544,6 +5614,10 @@ msgstr "Skipping"
 msgid "Slot {n}: {emoji}"
 msgstr "Slot {n}: {emoji}"
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Slot {slot}"
+msgstr "Slot {slot}"
+
 #: src/lib/input/actions.ts
 msgid "Slower"
 msgstr "Slower"
@@ -5835,6 +5909,14 @@ msgstr "Super resolution"
 #: src/lib/i18n.ts
 msgid "Support AIOStreams"
 msgstr "Support AIOStreams"
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Swap"
+msgstr "Swap"
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Swap channel"
+msgstr "Swap channel"
 
 #: src/app/settings/_components/gesture-settings.tsx
 msgid "Swipe across to seek"
@@ -6675,6 +6757,7 @@ msgstr "Unfinished"
 msgid "Unknown language"
 msgstr "Unknown language"
 
+#: src/app/live-tv/_components/multiview.tsx
 #: src/features/player/picture-in-picture.tsx
 #: src/features/player/volume.tsx
 msgid "Unmute"

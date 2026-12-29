@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.util.Xml
 import io.github.viren070.aiostreams.logs.AppLog
 import java.io.InputStream
@@ -12,17 +13,20 @@ import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URI
 import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.TimeZone
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class IptvSourceRecord(
     val id: String,
+    val profileKey: String = "",
     val kind: String, // "m3u" or "xtream"
     val name: String,
     val m3uUrl: String = "",
@@ -39,6 +43,8 @@ internal data class IptvSourceRecord(
     val lastSyncMs: Long = 0L,
     val channelCount: Int = 0,
     val programCount: Int = 0,
+    val minStartMs: Long = 0L,
+    val maxEndMs: Long = 0L,
     val lastError: String? = null,
 )
 
@@ -91,6 +97,7 @@ internal data class IptvGuideInfo(
     val endMs: Long,
     val hasGuide: Boolean,
     val totalChannels: Int,
+    val sourceCount: Int,
 )
 
 internal data class IptvScoreFixture(
@@ -115,19 +122,32 @@ internal data class IptvMatchChannel(
 )
 
 /**
- * Encrypted on-device SQLite store for native Android IPTV (multiple M3U & Xtream sources,
- * streaming XMLTV EPG, per-channel guide overrides, catch-up URLs, favourites, and ESPN scores).
+ * High-speed encrypted on-device SQLite store for native Android IPTV.
+ *
+ * Uses envelope encryption (one AndroidKeyStore-wrapped AES-256 DEK kept in memory)
+ * so importing thousands of channels takes milliseconds instead of minutes, SQLite WAL
+ * mode with batched EPG lookups (zero N+1 queries), in-memory metadata caches, and
+ * per-profile scoping so IPTV stays on one chosen profile.
  */
 internal class IptvStore(private val context: Context) {
-    private val lock = Any()
+    private val writeLock = Any()
+    private val cacheLock = Any()
+    private val guideInfoCache = hashMapOf<String, IptvGuideInfo>()
+    private val groupsCache = hashMapOf<String, List<IptvGroup>>()
+    private val claimedProfiles = hashSetOf<String>()
 
     private val db: SQLiteDatabase by lazy {
         val file = context.noBackupFilesDir.resolve("native-iptv.db")
         SQLiteDatabase.openOrCreateDatabase(file, null).apply {
+            runCatching { enableWriteAheadLogging() }
+            rawQuery("PRAGMA synchronous = NORMAL", null).close()
+            rawQuery("PRAGMA temp_store = MEMORY", null).close()
+            rawQuery("PRAGMA cache_size = -16384", null).close()
             execSQL("PRAGMA foreign_keys = ON")
             execSQL(
                 """CREATE TABLE IF NOT EXISTS sources(
                     id TEXT PRIMARY KEY,
+                    profile_key TEXT NOT NULL DEFAULT '',
                     kind TEXT NOT NULL,
                     name TEXT NOT NULL,
                     config BLOB NOT NULL,
@@ -139,9 +159,14 @@ internal class IptvStore(private val context: Context) {
                     last_sync INTEGER NOT NULL DEFAULT 0,
                     channel_count INTEGER NOT NULL DEFAULT 0,
                     program_count INTEGER NOT NULL DEFAULT 0,
+                    min_start_ms INTEGER NOT NULL DEFAULT 0,
+                    max_end_ms INTEGER NOT NULL DEFAULT 0,
                     last_error TEXT
                 )"""
             )
+            ensureColumn(this, "sources", "profile_key", "TEXT NOT NULL DEFAULT ''")
+            ensureColumn(this, "sources", "min_start_ms", "INTEGER NOT NULL DEFAULT 0")
+            ensureColumn(this, "sources", "max_end_ms", "INTEGER NOT NULL DEFAULT 0")
             execSQL(
                 """CREATE TABLE IF NOT EXISTS channels(
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,6 +206,7 @@ internal class IptvStore(private val context: Context) {
                 )"""
             )
             execSQL("CREATE INDEX IF NOT EXISTS idx_programs_lookup ON programs(source_id, epg_id, end_ms, start_ms)")
+            execSQL("CREATE INDEX IF NOT EXISTS idx_programs_start ON programs(source_id, epg_id, start_ms, end_ms)")
             execSQL("CREATE INDEX IF NOT EXISTS idx_programs_window ON programs(start_ms, end_ms)")
             execSQL(
                 """CREATE TABLE IF NOT EXISTS overrides(
@@ -193,7 +219,23 @@ internal class IptvStore(private val context: Context) {
         }
     }
 
-    private val key: SecretKey by lazy {
+    private fun ensureColumn(db: SQLiteDatabase, table: String, col: String, def: String) {
+        val cols = hashSetOf<String>()
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            while (c.moveToNext()) cols.add(c.getString(1))
+        }
+        if (col !in cols) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN $col $def")
+        }
+    }
+
+    private fun invalidateCaches() = synchronized(cacheLock) {
+        guideInfoCache.clear()
+        groupsCache.clear()
+    }
+
+    /** Master KEK in AndroidKeyStore — used only once per app process to wrap/unwrap the DEK. */
+    private val masterKey: SecretKey by lazy {
         val alias = "aiostreams-native-iptv-v1"
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         ks.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
@@ -208,22 +250,60 @@ internal class IptvStore(private val context: Context) {
         }
     }
 
-    private fun seal(value: String): ByteArray {
+    /** Fast in-memory AES-256 DEK protected at rest by AndroidKeyStore envelope wrapping. */
+    private val dataKey: SecretKey by lazy {
+        val prefs = context.getSharedPreferences("native-iptv-keys", Context.MODE_PRIVATE)
+        val wrapped = prefs.getString("dek_v1", null)
+        if (wrapped != null) {
+            val raw = runCatching {
+                val bytes = Base64.decode(wrapped, Base64.NO_WRAP)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(128, bytes, 0, 12))
+                cipher.doFinal(bytes, 12, bytes.size - 12)
+            }.getOrNull()
+            if (raw != null && raw.size == 32) return@lazy SecretKeySpec(raw, "AES")
+        }
+        val fresh = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        return cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        cipher.init(Cipher.ENCRYPT_MODE, masterKey)
+        val sealed = cipher.iv + cipher.doFinal(fresh)
+        prefs.edit().putString("dek_v1", Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+        SecretKeySpec(fresh, "AES")
+    }
+
+    /** Prefix byte `0x02` marks DEK-sealed blobs; legacy blobs without it fall back to masterKey. */
+    private fun seal(value: String): ByteArray {
+        if (value.isEmpty()) return ByteArray(0)
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, dataKey, GCMParameterSpec(128, iv))
+        val ct = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        return ByteArray(1 + 12 + ct.size).apply {
+            this[0] = ENVELOPE_V2
+            System.arraycopy(iv, 0, this, 1, 12)
+            System.arraycopy(ct, 0, this, 13, ct.size)
+        }
     }
 
     private fun open(bytes: ByteArray?): String {
-        if (bytes == null || bytes.size <= 12) return ""
+        if (bytes == null || bytes.isEmpty()) return ""
+        if (bytes.size > 13 && bytes[0] == ENVELOPE_V2) {
+            return runCatching {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(128, bytes, 1, 12))
+                String(cipher.doFinal(bytes, 13, bytes.size - 13), Charsets.UTF_8)
+            }.getOrDefault("")
+        }
+        if (bytes.size <= 12) return ""
         return runCatching {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
+            cipher.init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(128, bytes, 0, 12))
             String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
         }.getOrDefault("")
     }
 
     private fun encodeHeaders(headers: Map<String, String>): ByteArray {
+        if (headers.isEmpty()) return ByteArray(0)
         val obj = JSONObject()
         for ((k, v) in headers) obj.put(k, v)
         return seal(obj.toString())
@@ -245,13 +325,30 @@ internal class IptvStore(private val context: Context) {
     }
 
     private fun transaction(block: () -> Unit) {
-        db.beginTransaction()
+        db.beginTransactionNonExclusive()
         try {
             block()
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+    }
+
+    /** Adopts any legacy unscoped (`profile_key = ''`) sources into the first real profile that opens IPTV. */
+    private fun claimLegacySourcesIfNeeded(profileKey: String) {
+        if (profileKey.isBlank()) return
+        synchronized(cacheLock) {
+            if (profileKey in claimedProfiles) return
+            claimedProfiles.add(profileKey)
+        }
+        val hasLegacy = db.rawQuery("SELECT 1 FROM sources WHERE profile_key = '' LIMIT 1", null).use { it.moveToFirst() }
+        if (!hasLegacy) return
+        synchronized(writeLock) {
+            transaction {
+                db.execSQL("UPDATE sources SET profile_key=? WHERE profile_key=''", arrayOf(profileKey))
+            }
+        }
+        invalidateCaches()
     }
 
     private fun readUri(uri: String, headers: Map<String, String> = emptyMap(), consume: (InputStream, String) -> Unit) {
@@ -277,60 +374,63 @@ internal class IptvStore(private val context: Context) {
         }
     }
 
-    fun listSources(): List<IptvSourceRecord> = synchronized(lock) {
+    fun listSources(profileKey: String = ""): List<IptvSourceRecord> {
+        claimLegacySourcesIfNeeded(profileKey)
         val out = mutableListOf<IptvSourceRecord>()
-        db.rawQuery(
-            "SELECT id,kind,name,config,epg_url,headers,max_streams,refresh_hours,enabled,last_sync,channel_count,program_count,last_error FROM sources ORDER BY rowid ASC",
-            null,
-        ).use { c ->
-            while (c.moveToNext()) {
-                out.add(readSourceCursor(c))
-            }
+        val sql = if (profileKey.isNotBlank()) {
+            "SELECT id,profile_key,kind,name,config,epg_url,headers,max_streams,refresh_hours,enabled,last_sync,channel_count,program_count,min_start_ms,max_end_ms,last_error FROM sources WHERE profile_key=? ORDER BY rowid ASC"
+        } else {
+            "SELECT id,profile_key,kind,name,config,epg_url,headers,max_streams,refresh_hours,enabled,last_sync,channel_count,program_count,min_start_ms,max_end_ms,last_error FROM sources ORDER BY rowid ASC"
         }
-        out
+        val args = if (profileKey.isNotBlank()) arrayOf(profileKey) else null
+        db.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) out.add(readSourceCursor(c))
+        }
+        return out
     }
 
-    fun getSource(id: String): IptvSourceRecord? = synchronized(lock) {
+    fun getSource(id: String): IptvSourceRecord? =
         db.rawQuery(
-            "SELECT id,kind,name,config,epg_url,headers,max_streams,refresh_hours,enabled,last_sync,channel_count,program_count,last_error FROM sources WHERE id=?",
+            "SELECT id,profile_key,kind,name,config,epg_url,headers,max_streams,refresh_hours,enabled,last_sync,channel_count,program_count,min_start_ms,max_end_ms,last_error FROM sources WHERE id=?",
             arrayOf(id),
         ).use { c -> if (c.moveToFirst()) readSourceCursor(c) else null }
-    }
 
     private fun readSourceCursor(c: android.database.Cursor): IptvSourceRecord {
-        val kind = c.getString(1)
-        val cfgJson = runCatching { JSONObject(open(c.getBlob(3))) }.getOrElse { JSONObject() }
-        val headers = decodeHeaders(c.getBlob(5))
+        val cfgJson = runCatching { JSONObject(open(c.getBlob(4))) }.getOrElse { JSONObject() }
+        val headers = decodeHeaders(c.getBlob(6))
         return IptvSourceRecord(
             id = c.getString(0),
-            kind = kind,
-            name = c.getString(2),
+            profileKey = c.getString(1),
+            kind = c.getString(2),
+            name = c.getString(3),
             m3uUrl = cfgJson.optString("m3uUrl"),
-            epgUrl = open(c.getBlob(4)),
+            epgUrl = open(c.getBlob(5)),
             server = cfgJson.optString("server"),
             username = cfgJson.optString("username"),
             password = cfgJson.optString("password"),
             format = cfgJson.optString("format", "ts"),
             userAgent = cfgJson.optString("userAgent"),
             headers = headers,
-            maxStreams = c.getInt(6).coerceIn(1, 4),
-            refreshHours = c.getInt(7).coerceIn(1, 168),
-            enabled = c.getInt(8) == 1,
-            lastSyncMs = c.getLong(9),
-            channelCount = c.getInt(10),
-            programCount = c.getInt(11),
-            lastError = c.getString(12),
+            maxStreams = c.getInt(7).coerceIn(1, 4),
+            refreshHours = c.getInt(8).coerceIn(1, 168),
+            enabled = c.getInt(9) == 1,
+            lastSyncMs = c.getLong(10),
+            channelCount = c.getInt(11),
+            programCount = c.getInt(12),
+            minStartMs = c.getLong(13),
+            maxEndMs = c.getLong(14),
+            lastError = c.getString(15),
         )
     }
 
-    fun saveSource(input: IptvSourceRecord): IptvSourceRecord = synchronized(lock) {
+    fun saveSource(input: IptvSourceRecord): IptvSourceRecord = synchronized(writeLock) {
         val id = input.id.ifBlank { UUID.randomUUID().toString() }
         val existing = getSource(id)
+        val profileKey = input.profileKey.ifBlank { existing?.profileKey.orEmpty() }
         val kind = if (input.kind == "xtream") "xtream" else "m3u"
         val cleanName = input.name.trim().ifEmpty {
             if (kind == "xtream") "Xtream IPTV" else "M3U Playlist"
         }.take(100)
-        // Preserve previously saved credentials when editing without re-entering password/URL.
         val resolvedM3u = input.m3uUrl.trim().ifEmpty { existing?.m3uUrl.orEmpty() }
         val resolvedEpg = input.epgUrl.trim()
         val resolvedServer = input.server.trim().ifEmpty { existing?.server.orEmpty() }
@@ -360,10 +460,11 @@ internal class IptvStore(private val context: Context) {
         }
         transaction {
             db.execSQL(
-                """INSERT OR REPLACE INTO sources(id,kind,name,config,epg_url,headers,max_streams,refresh_hours,enabled,last_sync,channel_count,program_count,last_error)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                """INSERT OR REPLACE INTO sources(id,profile_key,kind,name,config,epg_url,headers,max_streams,refresh_hours,enabled,last_sync,channel_count,program_count,min_start_ms,max_end_ms,last_error)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 arrayOf<Any?>(
                     id,
+                    profileKey,
                     kind,
                     cleanName,
                     seal(cfg.toString()),
@@ -375,20 +476,24 @@ internal class IptvStore(private val context: Context) {
                     existing?.lastSyncMs ?: 0L,
                     existing?.channelCount ?: 0,
                     existing?.programCount ?: 0,
+                    existing?.minStartMs ?: 0L,
+                    existing?.maxEndMs ?: 0L,
                     existing?.lastError,
                 ),
             )
         }
+        invalidateCaches()
         getSource(id)!!
     }
 
-    fun deleteSource(id: String) = synchronized(lock) {
+    fun deleteSource(id: String) = synchronized(writeLock) {
         transaction {
             db.delete("programs", "source_id=?", arrayOf(id))
             db.delete("channels", "source_id=?", arrayOf(id))
             db.delete("overrides", "source_id=?", arrayOf(id))
             db.delete("sources", "id=?", arrayOf(id))
         }
+        invalidateCaches()
     }
 
     fun refreshDueSources() {
@@ -476,15 +581,13 @@ internal class IptvStore(private val context: Context) {
             // Collect overrides and favourites before swapping.
             val overrides = mutableMapOf<String, String>()
             val favs = hashSetOf<String>()
-            synchronized(lock) {
-                db.rawQuery("SELECT channel_key, epg_id FROM overrides WHERE source_id=?", arrayOf(id)).use { c ->
-                    while (c.moveToNext()) overrides[c.getString(0)] = c.getString(1)
-                }
-                db.rawQuery("SELECT ext_id, name FROM channels WHERE source_id=? AND fav=1", arrayOf(id)).use { c ->
-                    while (c.moveToNext()) {
-                        favs.add(c.getString(0))
-                        favs.add(c.getString(1))
-                    }
+            db.rawQuery("SELECT channel_key, epg_id FROM overrides WHERE source_id=?", arrayOf(id)).use { c ->
+                while (c.moveToNext()) overrides[c.getString(0)] = c.getString(1)
+            }
+            db.rawQuery("SELECT ext_id, name FROM channels WHERE source_id=? AND fav=1", arrayOf(id)).use { c ->
+                while (c.moveToNext()) {
+                    favs.add(c.getString(0))
+                    favs.add(c.getString(1))
                 }
             }
 
@@ -525,7 +628,6 @@ internal class IptvStore(private val context: Context) {
                 }
             }
 
-            // Resolve best EPG ID per channel and keep only programmes for matched channels.
             val matchedEpgIds = hashSetOf<String>()
             val resolvedChannels = parsedChannels.map { ch ->
                 val overrideId = overrides[ch.extId] ?: overrides[ch.name]
@@ -548,7 +650,21 @@ internal class IptvStore(private val context: Context) {
             val keptPrograms = if (matchedEpgIds.isEmpty()) emptyList()
             else rawPrograms.filter { it.channelId in matchedEpgIds }
 
-            synchronized(lock) {
+            var minStart = Long.MAX_VALUE
+            var maxEnd = 0L
+            for (p in keptPrograms) {
+                if (p.startMs < minStart) minStart = p.startMs
+                if (p.endMs > maxEnd) maxEnd = p.endMs
+            }
+            if (keptPrograms.isEmpty()) {
+                minStart = 0L
+                maxEnd = 0L
+            }
+
+            // Pre-encrypt headers once when all channels share the exact same source headers.
+            val sharedHeaderBlob = encodeHeaders(sourceHeaders)
+
+            synchronized(writeLock) {
                 transaction {
                     db.delete("programs", "source_id=?", arrayOf(id))
                     db.delete("channels", "source_id=?", arrayOf(id))
@@ -566,9 +682,9 @@ internal class IptvStore(private val context: Context) {
                         chStmt.bindString(6, ch.group)
                         chStmt.bindString(7, ch.logo)
                         chStmt.bindBlob(8, seal(ch.url))
-                        chStmt.bindBlob(9, encodeHeaders(ch.headers))
+                        chStmt.bindBlob(9, if (ch.headers == sourceHeaders) sharedHeaderBlob else encodeHeaders(ch.headers))
                         chStmt.bindLong(10, ch.catchupDays.toLong())
-                        chStmt.bindBlob(11, seal(ch.catchupTemplate))
+                        chStmt.bindBlob(11, if (ch.catchupTemplate.isEmpty()) ByteArray(0) else seal(ch.catchupTemplate))
                         chStmt.bindLong(12, ch.catchupZoneMinutes.toLong())
                         chStmt.bindLong(13, if (ch.extId in favs || ch.name in favs) 1L else 0L)
                         chStmt.bindLong(14, idx.toLong())
@@ -595,24 +711,26 @@ internal class IptvStore(private val context: Context) {
                     progStmt.close()
 
                     db.execSQL(
-                        "UPDATE sources SET last_sync=?, channel_count=?, program_count=?, last_error=? WHERE id=?",
-                        arrayOf<Any?>(now, resolvedChannels.size, keptPrograms.size, epgWarning, id),
+                        "UPDATE sources SET last_sync=?, channel_count=?, program_count=?, min_start_ms=?, max_end_ms=?, last_error=? WHERE id=?",
+                        arrayOf<Any?>(now, resolvedChannels.size, keptPrograms.size, minStart, maxEnd, epgWarning, id),
                     )
                 }
             }
+            invalidateCaches()
             return getSource(id)!!
         } catch (err: Exception) {
-            synchronized(lock) {
+            synchronized(writeLock) {
                 db.execSQL(
                     "UPDATE sources SET last_error=? WHERE id=?",
                     arrayOf<Any?>(err.message ?: "Refresh failed", id),
                 )
             }
+            invalidateCaches()
             throw err
         }
     }
 
-    fun setGuideOverride(channelId: Long, epgId: String) = synchronized(lock) {
+    fun setGuideOverride(channelId: Long, epgId: String) = synchronized(writeLock) {
         val row = db.rawQuery("SELECT source_id, ext_id FROM channels WHERE id=?", arrayOf(channelId.toString())).use { c ->
             if (c.moveToFirst()) c.getString(0) to c.getString(1) else null
         } ?: error("Channel not found")
@@ -628,61 +746,80 @@ internal class IptvStore(private val context: Context) {
             }
             db.execSQL("UPDATE channels SET epg_id=? WHERE id=?", arrayOf<Any>(clean, channelId))
         }
+        invalidateCaches()
     }
 
-    fun groups(): List<IptvGroup> = synchronized(lock) {
+    fun groups(profileKey: String = ""): List<IptvGroup> {
+        claimLegacySourcesIfNeeded(profileKey)
+        synchronized(cacheLock) {
+            groupsCache[profileKey]?.let { return it }
+        }
         val out = mutableListOf<IptvGroup>()
+        val filter = if (profileKey.isNotBlank()) "AND s.profile_key = ?" else ""
+        val args = if (profileKey.isNotBlank()) arrayOf(profileKey) else null
         db.rawQuery(
             """SELECT c.grp, COUNT(*) FROM channels c
                JOIN sources s ON s.id = c.source_id
-               WHERE s.enabled = 1 AND c.grp != ''
+               WHERE s.enabled = 1 $filter AND c.grp != ''
                GROUP BY c.grp
                ORDER BY MIN(s.rowid), MIN(c.sort_order)""",
-            null,
+            args,
         ).use { c ->
             while (c.moveToNext()) {
                 val name = c.getString(0)
                 out.add(IptvGroup(id = "local-iptv:grp:$name", name = name, count = c.getInt(1)))
             }
         }
-        out
+        synchronized(cacheLock) { groupsCache[profileKey] = out }
+        return out
     }
 
-    fun guideInfo(): IptvGuideInfo = synchronized(lock) {
+    /** O(sources) fast guide metadata read — never scans the programs table. */
+    fun guideInfo(profileKey: String = ""): IptvGuideInfo {
+        claimLegacySourcesIfNeeded(profileKey)
+        synchronized(cacheLock) {
+            guideInfoCache[profileKey]?.let { return it }
+        }
         val now = System.currentTimeMillis()
-        val total = db.rawQuery(
-            "SELECT COUNT(*) FROM channels c JOIN sources s ON s.id = c.source_id WHERE s.enabled = 1",
-            null,
-        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
-
-        var minStart = now
-        var maxEnd = now + 86_400_000L
-        var count = 0
-        db.rawQuery(
-            """SELECT COUNT(*), MIN(p.start_ms), MAX(p.end_ms) FROM programs p
-               JOIN sources s ON s.id = p.source_id WHERE s.enabled = 1""",
-            null,
+        val filter = if (profileKey.isNotBlank()) "AND profile_key = ?" else ""
+        val args = if (profileKey.isNotBlank()) arrayOf(profileKey) else null
+        val info = db.rawQuery(
+            """SELECT COUNT(*), COALESCE(SUM(channel_count),0), COALESCE(SUM(program_count),0),
+                      MIN(CASE WHEN min_start_ms > 0 THEN min_start_ms END),
+                      MAX(CASE WHEN max_end_ms > 0 THEN max_end_ms END)
+               FROM sources WHERE enabled = 1 $filter""",
+            args,
         ).use { c ->
             if (c.moveToFirst()) {
-                count = c.getInt(0)
-                if (count > 0) {
-                    minStart = c.getLong(1)
-                    maxEnd = c.getLong(2)
-                }
+                val srcCount = c.getInt(0)
+                val chCount = c.getInt(1)
+                val progCount = c.getInt(2)
+                val minS = if (!c.isNull(3) && c.getLong(3) > 0L) c.getLong(3) else now
+                val maxE = if (!c.isNull(4) && c.getLong(4) > 0L) c.getLong(4) else now + 86_400_000L
+                IptvGuideInfo(minS, maxE, progCount > 0, chCount, srcCount)
+            } else {
+                IptvGuideInfo(now, now + 86_400_000L, false, 0, 0)
             }
         }
-        IptvGuideInfo(minStart, maxEnd, count > 0, total)
+        synchronized(cacheLock) { guideInfoCache[profileKey] = info }
+        return info
     }
 
     fun channels(
+        profileKey: String = "",
         groupName: String? = null,
         favoritesOnly: Boolean = false,
         query: String? = null,
         offset: Int = 0,
         limit: Int = 100,
-    ): Pair<List<IptvChannelRecord>, Int> = synchronized(lock) {
+    ): Pair<List<IptvChannelRecord>, Int> {
+        claimLegacySourcesIfNeeded(profileKey)
         val where = mutableListOf("s.enabled = 1")
         val args = mutableListOf<String>()
+        if (profileKey.isNotBlank()) {
+            where.add("s.profile_key = ?")
+            args.add(profileKey)
+        }
         if (favoritesOnly) where.add("c.fav = 1")
         if (!groupName.isNullOrBlank()) {
             where.add("c.grp = ?")
@@ -702,7 +839,7 @@ internal class IptvStore(private val context: Context) {
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
         val now = System.currentTimeMillis()
-        val out = mutableListOf<IptvChannelRecord>()
+        val raw = mutableListOf<IptvChannelRecord>()
         val pageArgs = args + listOf(limit.coerceIn(1, 500).toString(), offset.coerceAtLeast(0).toString())
         db.rawQuery(
             """SELECT c.id, c.source_id, c.ext_id, c.epg_id, c.name, c.num, c.grp, c.logo, c.fav, c.catchup_days
@@ -712,55 +849,55 @@ internal class IptvStore(private val context: Context) {
                LIMIT ? OFFSET ?""",
             pageArgs.toTypedArray(),
         ).use { c ->
-            while (c.moveToNext()) {
-                val base = readChannelCursor(c)
-                out.add(attachNowNext(base, now))
-            }
+            while (c.moveToNext()) raw.add(readChannelCursor(c))
         }
-        out to total
+        return attachNowNextBatch(raw, now) to total
     }
 
-    fun channelById(id: Long): IptvChannelRecord? = synchronized(lock) {
+    fun channelById(id: Long): IptvChannelRecord? {
         val now = System.currentTimeMillis()
-        db.rawQuery(
+        val base = db.rawQuery(
             "SELECT id, source_id, ext_id, epg_id, name, num, grp, logo, fav, catchup_days FROM channels WHERE id=?",
             arrayOf(id.toString()),
-        ).use { c -> if (c.moveToFirst()) attachNowNext(readChannelCursor(c), now) else null }
+        ).use { c -> if (c.moveToFirst()) readChannelCursor(c) else null } ?: return null
+        return attachNowNextBatch(listOf(base), now).first()
     }
 
-    fun channelsByIds(ids: List<Long>): List<IptvChannelRecord> = synchronized(lock) {
+    fun channelsByIds(ids: List<Long>): List<IptvChannelRecord> {
         if (ids.isEmpty()) return emptyList()
         val now = System.currentTimeMillis()
         val placeholders = ids.joinToString(",") { "?" }
-        val byId = hashMapOf<Long, IptvChannelRecord>()
+        val raw = mutableListOf<IptvChannelRecord>()
         db.rawQuery(
             "SELECT id, source_id, ext_id, epg_id, name, num, grp, logo, fav, catchup_days FROM channels WHERE id IN ($placeholders)",
             ids.map { it.toString() }.toTypedArray(),
         ).use { c ->
-            while (c.moveToNext()) {
-                val ch = attachNowNext(readChannelCursor(c), now)
-                byId[ch.id] = ch
-            }
+            while (c.moveToNext()) raw.add(readChannelCursor(c))
         }
-        ids.mapNotNull { byId[it] }
+        val byId = attachNowNextBatch(raw, now).associateBy { it.id }
+        return ids.mapNotNull { byId[it] }
     }
 
-    fun channelByNumber(number: String): IptvChannelRecord? = synchronized(lock) {
+    fun channelByNumber(profileKey: String, number: String): IptvChannelRecord? {
+        claimLegacySourcesIfNeeded(profileKey)
         val clean = number.trim()
         if (clean.isEmpty()) return null
         val now = System.currentTimeMillis()
-        db.rawQuery(
+        val filter = if (profileKey.isNotBlank()) "AND s.profile_key = ?" else ""
+        val args = if (profileKey.isNotBlank()) arrayOf(profileKey, clean) else arrayOf(clean)
+        val base = db.rawQuery(
             """SELECT c.id, c.source_id, c.ext_id, c.epg_id, c.name, c.num, c.grp, c.logo, c.fav, c.catchup_days
                FROM channels c JOIN sources s ON s.id = c.source_id
-               WHERE s.enabled = 1 AND c.num = ?
+               WHERE s.enabled = 1 $filter AND c.num = ?
                ORDER BY s.rowid ASC, c.sort_order ASC LIMIT 1""",
-            arrayOf(clean),
-        ).use { c -> if (c.moveToFirst()) attachNowNext(readChannelCursor(c), now) else null }
+            args,
+        ).use { c -> if (c.moveToFirst()) readChannelCursor(c) else null } ?: return null
+        return attachNowNextBatch(listOf(base), now).first()
     }
 
-    fun programById(id: Long): IptvProgramRecord? = synchronized(lock) {
+    fun programById(id: Long): IptvProgramRecord? {
         val now = System.currentTimeMillis()
-        db.rawQuery(
+        return db.rawQuery(
             """SELECT p.id, c.id, c.name, p.epg_id, p.start_ms, p.end_ms, p.title, p.subtitle, p.description, p.category, p.icon, c.catchup_days
                FROM programs p
                JOIN channels c ON c.source_id = p.source_id AND c.epg_id = p.epg_id
@@ -769,7 +906,7 @@ internal class IptvStore(private val context: Context) {
         ).use { c -> if (c.moveToFirst()) readProgramCursor(c, now) else null }
     }
 
-    fun programs(channelIds: List<Long>, fromMs: Long, toMs: Long): List<IptvProgramRecord> = synchronized(lock) {
+    fun programs(channelIds: List<Long>, fromMs: Long, toMs: Long): List<IptvProgramRecord> {
         if (channelIds.isEmpty()) return emptyList()
         val now = System.currentTimeMillis()
         val placeholders = channelIds.joinToString(",") { "?" }
@@ -785,17 +922,17 @@ internal class IptvStore(private val context: Context) {
         ).use { c ->
             while (c.moveToNext()) out.add(readProgramCursor(c, now))
         }
-        out
+        return out
     }
 
-    fun toggleFavorite(channelId: Long): Boolean = synchronized(lock) {
+    fun toggleFavorite(channelId: Long): Boolean = synchronized(writeLock) {
         db.execSQL("UPDATE channels SET fav = 1 - fav WHERE id=?", arrayOf(channelId))
         db.rawQuery("SELECT fav FROM channels WHERE id=?", arrayOf(channelId.toString())).use { c ->
             c.moveToFirst() && c.getInt(0) == 1
         }
     }
 
-    fun resolveChannelPlayback(channelId: Long): IptvPlaybackTarget = synchronized(lock) {
+    fun resolveChannelPlayback(channelId: Long): IptvPlaybackTarget =
         db.rawQuery(
             "SELECT name, url, headers FROM channels WHERE id=?",
             arrayOf(channelId.toString()),
@@ -807,11 +944,10 @@ internal class IptvStore(private val context: Context) {
             require(isAllowedStreamUrl(url)) { "Channel has no valid stream URL" }
             IptvPlaybackTarget(url, decodeHeaders(c.getBlob(2)), true, name, channelId)
         }
-    }
 
-    fun resolveProgramPlayback(programId: Long): IptvPlaybackTarget = synchronized(lock) {
+    fun resolveProgramPlayback(programId: Long): IptvPlaybackTarget {
         val now = System.currentTimeMillis()
-        db.rawQuery(
+        return db.rawQuery(
             """SELECT c.id, c.name, c.url, c.headers, c.catchup_days, c.catchup_template, c.catchup_zone, p.start_ms, p.end_ms, p.title
                FROM programs p
                JOIN channels c ON c.source_id = p.source_id AND c.epg_id = p.epg_id
@@ -898,12 +1034,20 @@ internal class IptvStore(private val context: Context) {
         return out
     }
 
-    fun searchMatchChannels(teams: List<List<String>>, startMs: Long): List<IptvMatchChannel> = synchronized(lock) {
+    fun searchMatchChannels(profileKey: String, teams: List<List<String>>, startMs: Long): List<IptvMatchChannel> {
+        claimLegacySourcesIfNeeded(profileKey)
         if (teams.size != 2) return emptyList()
         val now = System.currentTimeMillis()
         val minStart = startMs - 3L * 3_600_000L
         val maxStart = startMs + 90L * 60_000L
         val best = linkedMapOf<Long, IptvMatchChannel>()
+        val filter = if (profileKey.isNotBlank()) "AND s.profile_key = ?" else ""
+        val args = buildList {
+            if (profileKey.isNotBlank()) add(profileKey)
+            add(startMs.toString())
+            add(minStart.toString())
+            add(maxStart.toString())
+        }.toTypedArray()
 
         db.rawQuery(
             """SELECT p.id, c.id, c.source_id, c.ext_id, c.epg_id, c.name, c.num, c.grp, c.logo, c.fav, c.catchup_days,
@@ -911,8 +1055,8 @@ internal class IptvStore(private val context: Context) {
                FROM programs p
                JOIN channels c ON c.source_id = p.source_id AND c.epg_id = p.epg_id
                JOIN sources s ON s.id = c.source_id
-               WHERE s.enabled = 1 AND p.end_ms > ? AND p.start_ms BETWEEN ? AND ?""",
-            arrayOf(startMs.toString(), minStart.toString(), maxStart.toString()),
+               WHERE s.enabled = 1 $filter AND p.end_ms > ? AND p.start_ms BETWEEN ? AND ?""",
+            args,
         ).use { c ->
             while (c.moveToNext()) {
                 val title = c.getString(13)
@@ -964,7 +1108,7 @@ internal class IptvStore(private val context: Context) {
                 best[chId] = IptvMatchChannel(ch, prog, rank, dist)
             }
         }
-        best.values.sortedWith(compareBy<IptvMatchChannel> { it.rank }.thenBy { it.distanceMs }).take(50)
+        return best.values.sortedWith(compareBy<IptvMatchChannel> { it.rank }.thenBy { it.distanceMs }).take(50)
     }
 
     private fun readChannelCursor(c: android.database.Cursor) = IptvChannelRecord(
@@ -1000,47 +1144,68 @@ internal class IptvStore(private val context: Context) {
         )
     }
 
-    private fun attachNowNext(channel: IptvChannelRecord, nowMs: Long): IptvChannelRecord {
-        if (channel.epgId.isEmpty()) return channel
-        var current: IptvProgramRecord? = null
-        var next: IptvProgramRecord? = null
-        db.rawQuery(
-            """SELECT id, start_ms, end_ms, title, subtitle, description, category, icon
-               FROM programs
-               WHERE source_id = ? AND epg_id = ? AND end_ms > ?
-               ORDER BY start_ms ASC LIMIT 2""",
-            arrayOf(channel.sourceId, channel.epgId, nowMs.toString()),
-        ).use { c ->
-            while (c.moveToNext()) {
-                val startMs = c.getLong(1)
-                val endMs = c.getLong(2)
-                val prog = IptvProgramRecord(
-                    id = c.getLong(0),
-                    channelId = channel.id,
-                    channelName = channel.name,
-                    epgId = channel.epgId,
-                    startMs = startMs,
-                    endMs = endMs,
-                    title = c.getString(3),
-                    subtitle = c.getString(4),
-                    description = c.getString(5),
-                    category = c.getString(6),
-                    icon = c.getString(7),
-                    catchup = channel.catchupDays > 0 && startMs < nowMs && endMs >= nowMs - channel.catchupDays * 86_400_000L,
-                )
-                if (startMs <= nowMs && current == null) current = prog
-                else if (next == null) next = prog
+    /** Single batched SQL query to attach Now + Next programmes for an entire page of channels. */
+    private fun attachNowNextBatch(channels: List<IptvChannelRecord>, nowMs: Long): List<IptvChannelRecord> {
+        if (channels.isEmpty()) return channels
+        val withEpg = channels.filter { it.epgId.isNotEmpty() }
+        if (withEpg.isEmpty()) return channels
+        val currentMap = hashMapOf<Long, IptvProgramRecord>()
+        val nextMap = hashMapOf<Long, IptvProgramRecord>()
+        val horizonMs = nowMs + 6L * 3_600_000L
+        val byChannelId = withEpg.associateBy { it.id }
+
+        for (chunk in withEpg.chunked(200)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            val args = chunk.map { it.id.toString() } + listOf(nowMs.toString(), horizonMs.toString())
+            db.rawQuery(
+                """SELECT p.id, c.id, p.start_ms, p.end_ms, p.title, p.subtitle, p.description, p.category, p.icon
+                   FROM channels c
+                   JOIN programs p ON p.source_id = c.source_id AND p.epg_id = c.epg_id
+                   WHERE c.id IN ($placeholders) AND p.end_ms > ? AND p.start_ms < ?
+                   ORDER BY c.id ASC, p.start_ms ASC""",
+                args.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val chId = c.getLong(1)
+                    val cur = currentMap[chId]
+                    val nxt = nextMap[chId]
+                    if (cur != null && nxt != null) continue
+                    val ch = byChannelId[chId] ?: continue
+                    val startMs = c.getLong(2)
+                    val endMs = c.getLong(3)
+                    val prog = IptvProgramRecord(
+                        id = c.getLong(0),
+                        channelId = ch.id,
+                        channelName = ch.name,
+                        epgId = ch.epgId,
+                        startMs = startMs,
+                        endMs = endMs,
+                        title = c.getString(4),
+                        subtitle = c.getString(5),
+                        description = c.getString(6),
+                        category = c.getString(7),
+                        icon = c.getString(8),
+                        catchup = ch.catchupDays > 0 && startMs < nowMs && endMs >= nowMs - ch.catchupDays * 86_400_000L,
+                    )
+                    if (startMs <= nowMs && cur == null) currentMap[chId] = prog
+                    else if (startMs > nowMs && nxt == null) nextMap[chId] = prog
+                }
             }
         }
-        return channel.copy(currentProgram = current, nextProgram = next)
+        return channels.map { ch ->
+            val cur = currentMap[ch.id]
+            val nxt = nextMap[ch.id]
+            if (cur == null && nxt == null) ch else ch.copy(currentProgram = cur, nextProgram = nxt)
+        }
     }
 
-    fun close() = synchronized(lock) {
+    fun close() = synchronized(writeLock) {
         db.close()
     }
 
     companion object {
         private const val TAG = "iptv"
+        private const val ENVELOPE_V2: Byte = 2
 
         val SPORTS_LEAGUES = linkedMapOf(
             "NFL" to "football/nfl",

@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -32,7 +33,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
 internal data class TileStatus(
@@ -137,8 +137,9 @@ internal class ExoMultiviewTileSession(private val context: Context) : Multiview
 /**
  * Native multi-stream video stage rendered beneath AIOStreams' transparent web overlay.
  *
- * Runs up to 4 concurrent Onda Engine sessions (2 on 32-bit/low-RAM devices) with
- * per-tile HTTP headers, instant audio switching, per-tile retry, and live recovery telemetry.
+ * Supports `grid` (equal 2-up / 2x2) and `focus` (large primary stream + stacked side rail),
+ * and reuses live tile sessions across layout switches, tile reordering (Make Main), additions,
+ * and removals with zero stream rebuffering.
  */
 internal class NativeMultiview(
     private val context: Context,
@@ -155,7 +156,7 @@ internal class NativeMultiview(
     )
 
     private data class ActiveTile(
-        val spec: TileSpec,
+        var spec: TileSpec,
         val session: MultiviewTileSession,
         var resolvedUrl: String? = null,
         var resolvedHeaders: Map<String, String> = emptyMap(),
@@ -168,10 +169,11 @@ internal class NativeMultiview(
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val resolver = Executors.newSingleThreadExecutor { Thread(it, "multiview-resolve") }
+    private val resolver = Executors.newFixedThreadPool(2) { Thread(it, "multiview-resolve") }
     private val tiles = mutableListOf<ActiveTile>()
     private var epoch = 0
     private var active = false
+    private var layoutMode = LAYOUT_GRID
     private var readAheadSeconds = 6
     private var standbyReconnect = false
 
@@ -185,7 +187,15 @@ internal class NativeMultiview(
     fun handle(type: String, message: JsonObject): Boolean {
         if (!type.startsWith("multiview-")) return false
         when (type) {
-            "multiview-open", "multiview-update" -> main.post { open(message) }
+            "multiview-open", "multiview-update" -> main.post { openOrUpdate(message) }
+            "multiview-layout" -> main.post {
+                val next = if (message.str("layout") == LAYOUT_FOCUS) LAYOUT_FOCUS else LAYOUT_GRID
+                if (next != layoutMode) {
+                    layoutMode = next
+                    if (active) rebuildLayout()
+                }
+                emitState()
+            }
             "multiview-audio" -> main.post { setAudio(message.str("id")) }
             "multiview-retry" -> main.post { message.str("id")?.let(::retryTile) }
             "multiview-close" -> main.post { close() }
@@ -195,7 +205,7 @@ internal class NativeMultiview(
         return true
     }
 
-    private fun open(message: JsonObject) {
+    private fun openOrUpdate(message: JsonObject) {
         val rawTiles = (message["tiles"] as? JsonArray).orEmpty().mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
             val id = obj.str("id") ?: return@mapNotNull null
@@ -218,14 +228,92 @@ internal class NativeMultiview(
             return
         }
 
+        message.str("layout")?.let {
+            layoutMode = if (it == LAYOUT_FOCUS) LAYOUT_FOCUS else LAYOUT_GRID
+        }
         readAheadSeconds = (message.int("readAheadSeconds") ?: if (rawTiles.size > 1) 6 else 10).coerceIn(2, 30)
         standbyReconnect = message.bool("standbyReconnect") == true
 
-        releaseSessions()
-        val token = ++epoch
+        val existingById = tiles.associateBy { it.spec.id }.toMutableMap()
+        val nextTiles = mutableListOf<ActiveTile>()
+        val toStart = mutableListOf<ActiveTile>()
+
+        for (spec in rawTiles) {
+            val reused = existingById.remove(spec.id)
+            if (reused != null) {
+                reused.spec = spec
+                reused.session.setAudible(spec.audible)
+                nextTiles.add(reused)
+            } else {
+                val session = createTileSession()
+                session.setAudible(spec.audible)
+                val fresh = ActiveTile(spec, session)
+                nextTiles.add(fresh)
+                toStart.add(fresh)
+            }
+        }
+
+        // Release only tiles that were removed from the grid.
+        for (removed in existingById.values) {
+            runCatching { removed.session.release() }
+        }
+
+        val wasActive = active
+        tiles.clear()
+        tiles.addAll(nextTiles)
+        val token = if (wasActive) epoch else ++epoch
         active = true
         stage.visibility = View.VISIBLE
-        onActiveChanged(true)
+        if (!wasActive) onActiveChanged(true)
+
+        rebuildLayout()
+        for (tile in toStart) startTile(tile, token)
+
+        main.removeCallbacks(poll)
+        main.post(poll)
+    }
+
+    private fun detach(view: View) {
+        (view.parent as? ViewGroup)?.removeView(view)
+    }
+
+    /** Arranges live tile views in either `grid` or `focus` layout without restarting streams. */
+    private fun rebuildLayout() {
+        tiles.forEach { detach(it.session.view) }
+        stage.removeAllViews()
+        if (tiles.isEmpty()) return
+
+        val landscape = context.resources.configuration.screenWidthDp >= context.resources.configuration.screenHeightDp
+        val useFocus = layoutMode == LAYOUT_FOCUS && tiles.size >= 2
+
+        if (useFocus) {
+            val root = LinearLayout(context).apply {
+                orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                setBackgroundColor(Color.BLACK)
+            }
+            stage.addView(root, MATCH_PARENT, MATCH_PARENT)
+
+            val primary = wrapTile(tiles[0].session.view)
+            val secondaryContainer = LinearLayout(context).apply {
+                orientation = if (landscape) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                setBackgroundColor(Color.BLACK)
+            }
+
+            if (landscape) {
+                root.addView(primary, LinearLayout.LayoutParams(0, MATCH_PARENT, 2.4f))
+                root.addView(secondaryContainer, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+                for (i in 1 until tiles.size) {
+                    secondaryContainer.addView(wrapTile(tiles[i].session.view), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+                }
+            } else {
+                root.addView(primary, LinearLayout.LayoutParams(MATCH_PARENT, 0, 2.2f))
+                root.addView(secondaryContainer, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+                for (i in 1 until tiles.size) {
+                    secondaryContainer.addView(wrapTile(tiles[i].session.view), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+                }
+            }
+            return
+        }
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -233,36 +321,28 @@ internal class NativeMultiview(
         }
         stage.addView(container, MATCH_PARENT, MATCH_PARENT)
 
-        val landscape = context.resources.configuration.screenWidthDp >= context.resources.configuration.screenHeightDp
         val rows = when {
-            rawTiles.size <= 1 -> listOf(rawTiles)
-            rawTiles.size == 2 && landscape -> listOf(rawTiles)
-            rawTiles.size == 2 -> listOf(listOf(rawTiles[0]), listOf(rawTiles[1]))
-            else -> rawTiles.chunked(2)
+            tiles.size <= 1 -> listOf(tiles.toList())
+            tiles.size == 2 && landscape -> listOf(tiles.toList())
+            tiles.size == 2 -> listOf(listOf(tiles[0]), listOf(tiles[1]))
+            else -> tiles.chunked(2)
         }
 
-        for (rowSpecs in rows) {
+        for (rowTiles in rows) {
             val strip = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             container.addView(strip, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            for (spec in rowSpecs) {
-                val session = createTileSession()
-                session.setAudible(spec.audible)
-                val slot = FrameLayout(context).apply {
-                    setBackgroundColor(Color.BLACK)
-                    addView(session.view, MATCH_PARENT, MATCH_PARENT)
-                }
-                strip.addView(slot, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-                val tile = ActiveTile(spec, session)
-                tiles.add(tile)
-                startTile(tile, token)
+            for (tile in rowTiles) {
+                strip.addView(wrapTile(tile.session.view), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
             }
-            // Keep 3-tile layout aligned cleanly to a 2x2 grid (matching CSS grid-cols-2).
-            if (rawTiles.size > 2 && rowSpecs.size == 1) {
+            if (tiles.size > 2 && rowTiles.size == 1) {
                 strip.addView(View(context).apply { setBackgroundColor(Color.BLACK) }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
             }
         }
+    }
 
-        main.post(poll)
+    private fun wrapTile(video: View): FrameLayout = FrameLayout(context).apply {
+        setBackgroundColor(Color.BLACK)
+        addView(video, MATCH_PARENT, MATCH_PARENT)
     }
 
     private fun createTileSession(): MultiviewTileSession =
@@ -287,7 +367,7 @@ internal class NativeMultiview(
         resolver.execute {
             val resolved = runCatching { resolveLocal(localId) }
             main.post {
-                if (token != epoch || !active) return@post
+                if (token != epoch || !active || tiles.none { it === tile }) return@post
                 resolved.fold(
                     onSuccess = { target ->
                         if (target == null) {
@@ -371,6 +451,7 @@ internal class NativeMultiview(
         send(buildJsonObject {
             put("type", "multiview-state")
             put("active", active)
+            put("layout", layoutMode)
             put("maxTiles", maxTiles())
             put("onda", OndaProvider.factory != null)
             put("tiles", buildJsonArray {
@@ -402,5 +483,7 @@ internal class NativeMultiview(
 
     companion object {
         private const val TAG = "multiview"
+        const val LAYOUT_GRID = "grid"
+        const val LAYOUT_FOCUS = "focus"
     }
 }

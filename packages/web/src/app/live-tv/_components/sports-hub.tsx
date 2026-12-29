@@ -2,6 +2,14 @@ import React from 'react';
 import { ph, t } from '@lingui/core/macro';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
 import {
+  BiCheck,
+  BiGridAlt,
+  BiLayout,
+  BiPlay,
+  BiPlus,
+  BiX,
+} from 'react-icons/bi';
+import {
   sportsLeagues,
   rankChannels,
   type Fixture,
@@ -13,20 +21,27 @@ import { useKey } from '@/lib/jellyfin/queries';
 import { usePageShown } from '@/lib/page-shown';
 import { useAction } from '@/lib/input';
 import { closePlayback } from '@/lib/playback/session';
+import { posterUrl } from '@/lib/artwork/urls';
 import { clockTime } from '@/lib/format';
 import { BarButton } from '@/components/filter-bar';
-import { ALL, useChannelPages } from '@/features/live-tv/live-tv';
+import {
+  ALL,
+  useChannelGroups,
+  useChannelPages,
+} from '@/features/live-tv/live-tv';
 import {
   closeNativeMultiview,
   hasNativeIptv,
   hasNativeMultiview,
-  isLocalOnlySession,
   nativeMatchChannels,
   nativeScores,
+  profileKeyOf,
   useNativeMultiviewState,
+  type MultiviewLayout,
 } from '@/lib/iptv/native';
 import { Multiview } from './multiview';
 import { localDay } from './guide-time';
+import { cn } from '@aiostreams/ui/core/styling';
 
 type Mode = 'scores' | 'choose' | 'watch';
 type Picks = {
@@ -35,6 +50,7 @@ type Picks = {
   toggle: (channel: BaseItemDto) => void;
   play: (channel: BaseItemDto) => void;
 };
+
 function Actions({
   channel,
   selected,
@@ -59,12 +75,13 @@ function Actions({
 
 function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
   const { client, user } = useSession();
-  const localOnly = isLocalOnlySession(client.base);
+  const profileKey = profileKeyOf(client.base, user.Id);
   const shown = usePageShown();
   const [scan, setScan] = React.useState(true);
   const nativeQuery = useQuery({
     queryKey: [
       'native-iptv',
+      profileKey,
       'match-channels',
       game.id,
       game.start,
@@ -78,7 +95,7 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
         (game.home as { aliases?: string[] }).aliases ?? [game.home.name];
       const away =
         (game.away as { aliases?: string[] }).aliases ?? [game.away.name];
-      return nativeMatchChannels([home, away], game.start);
+      return nativeMatchChannels(profileKey, [home, away], game.start);
     },
   });
   const result = useInfiniteQuery({
@@ -91,7 +108,7 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
       game.away.name,
     ],
     initialPageParam: 0,
-    enabled: shown && !localOnly,
+    enabled: shown,
     staleTime: 60000,
     retry: 1,
     queryFn: async ({ pageParam, signal }) => {
@@ -108,7 +125,7 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
       );
       const channels = (page.Items ?? []).filter((c) => c.Id);
       const items: BaseItemDto[] = [];
-      for (let offset = 0; channels.length;) {
+      for (let offset = 0; channels.length; ) {
         if (signal.aborted) {
           // eslint-disable-next-line lingui/no-unlocalized-strings -- DOMException name
           throw new DOMException('Cancelled', 'AbortError');
@@ -167,7 +184,7 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
     (a, b) => a.rank - b.rank || a.distance - b.distance
   );
   const searching = isFetching || nativeQuery.isFetching;
-  const failed = localOnly ? nativeQuery.isError : isError && !rows.length;
+  const failed = isError && !rows.length && (!hasNativeIptv() || nativeQuery.isError);
   React.useEffect(() => {
     if (!shown || !scan || isFetching || isError || !hasNextPage) return;
     const timer = setTimeout(() => void fetchNextPage(), 250);
@@ -184,23 +201,21 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
   return (
     <div className="space-y-3 rounded-b-xl bg-white/5 p-3">
       <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
-        {localOnly
-          ? nativeQuery.isFetching
+        {last && last.total > 0
+          ? t`Checked ${ph({ checked: last.checked })} of ${ph({ total: last.total })} channels`
+          : nativeQuery.isFetching
             ? t`Searching the local guide…`
-            : t`Found ${ph({ count: rows.length })} matching channels`
-          : last
-            ? t`Checked ${ph({ checked: last.checked })} of ${ph({ total: last.total })} channels`
-            : t`Searching the programme guide…`}
-        {!localOnly && hasNextPage && !isError && (
+            : t`Found ${ph({ count: rows.length })} matching channels`}
+        {hasNextPage && !isError && (
           <BarButton onClick={() => setScan(!scan)}>
             {scan ? t`Pause search` : t`Continue search`}
           </BarButton>
         )}
-        {!searching && !failed && (!hasNextPage || localOnly) && (
+        {!searching && !failed && !hasNextPage && (
           <BarButton
             onClick={() => {
               if (hasNativeIptv()) void nativeQuery.refetch();
-              if (!localOnly) void result.refetch();
+              void result.refetch();
             }}
           >{t`Search again`}</BarButton>
         )}
@@ -208,12 +223,12 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
           <BarButton
             onClick={() => {
               if (hasNativeIptv()) void nativeQuery.refetch();
-              if (!localOnly) void result.refetch();
+              void result.refetch();
             }}
           >{t`Guide unavailable. Retry`}</BarButton>
         )}
       </div>
-      {!rows.length && !searching && !failed && (localOnly || !hasNextPage) && (
+      {!rows.length && !searching && !failed && !hasNextPage && (
         <p>{t`No listing names both teams near kickoff. Try the channel list.`}</p>
       )}
       {rows.map(({ channel, programme, rank, id }) => (
@@ -258,9 +273,6 @@ function Scores(picks: Picks) {
   const query = useQuery({
     queryKey: [...useKey(), 'scores', league, date, hasNativeIptv()],
     queryFn: async ({ signal }) => {
-      if (isLocalOnlySession(client.base) && hasNativeIptv()) {
-        return nativeScores(league, date);
-      }
       try {
         return await client.get<Fixture[]>(
           '/LiveTv/Scores',
@@ -369,55 +381,144 @@ function Scores(picks: Picks) {
   );
 }
 
+/** Visual tile-grid Multiview channel picker with group filters, logos, and fast search. */
 function Choose(picks: Picks) {
-  const pages = useChannelPages(ALL);
+  const { client } = useSession();
+  const { groups } = useChannelGroups();
+  const [group, setGroup] = React.useState<string>(ALL);
   const [search, setSearch] = React.useState('');
+  const pages = useChannelPages(group, { query: search, pageSize: 60 });
   const rows = pages.data?.pages.flatMap((p) => p.Items ?? []) ?? [];
-  const visible = rows.filter(
-    (c) =>
-      c.Id &&
-      [c.Name, c.ChannelNumber, c.CurrentProgram?.Name].some((s) =>
-        s?.toLowerCase().includes(search.trim().toLowerCase())
+  const visible = search.trim()
+    ? rows.filter(
+        (c) =>
+          c.Id &&
+          [c.Name, c.ChannelNumber, c.CurrentProgram?.Name].some((s) =>
+            s?.toLowerCase().includes(search.trim().toLowerCase())
+          )
       )
-  );
+    : rows;
+
   return (
-    <>
-      <input
-        type="search"
-        className="w-full rounded-xl bg-white/10 p-3"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder={t`Search loaded channels or current programmes`}
-      />
-      {visible.map((channel) => (
-        <div
-          key={channel.Id}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/5 p-3"
-        >
-          <div>
-            <strong>
-              {channel.ChannelNumber} {channel.Name}
-            </strong>
-            <p className="text-sm text-[--muted]">
-              {channel.CurrentProgram?.Name}
-            </p>
-          </div>
-          <Actions channel={channel} {...picks} />
+    <div className="space-y-4">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        <input
+          type="search"
+          className="w-full flex-1 rounded-xl border border-white/10 bg-white/10 px-4 py-2.5 text-sm outline-none focus:border-brand-400"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t`Search channels, numbers, or current shows…`}
+        />
+      </div>
+      {groups.length > 1 && (
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {groups.slice(0, 16).map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => setGroup(g.id)}
+              className={cn(
+                'flex-none rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-white',
+                group === g.id
+                  ? 'bg-brand-500 text-white'
+                  : 'bg-white/10 text-white/80 hover:bg-white/20'
+              )}
+            >
+              {g.name}
+            </button>
+          ))}
         </div>
-      ))}
-      {!visible.length && !pages.isFetching && <p>{t`No channels found`}</p>}
-      {pages.isFetching ? (
-        <p>{t`Loading channels…`}</p>
-      ) : pages.isError ? (
-        <BarButton onClick={() => void pages.refetch()}>{t`Retry`}</BarButton>
-      ) : (
-        pages.hasNextPage && (
-          <BarButton
-            onClick={() => void pages.fetchNextPage()}
-          >{t`Load more channels`}</BarButton>
-        )
       )}
-    </>
+      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+        {visible.map((channel) => {
+          const pickedIndex = picks.selected.findIndex(
+            (c) => c.Id === channel.Id
+          );
+          const picked = pickedIndex >= 0;
+          const logo = posterUrl(client, channel, { maxWidth: 120 });
+          const full = !picked && picks.selected.length >= picks.maxTiles;
+          return (
+            <div
+              key={channel.Id}
+              className={cn(
+                'flex items-center gap-3 rounded-2xl border p-3 transition-colors',
+                picked
+                  ? 'border-brand-400/70 bg-brand-500/15'
+                  : 'border-white/10 bg-white/[0.04] hover:border-white/25 hover:bg-white/[0.08]'
+              )}
+            >
+              <button
+                type="button"
+                disabled={full}
+                onClick={() => picks.toggle(channel)}
+                className="flex min-w-0 flex-1 items-center gap-3 text-start focus-visible:outline-none disabled:opacity-50"
+              >
+                {logo ? (
+                  <img
+                    src={logo}
+                    alt=""
+                    className="size-11 flex-none rounded-xl bg-black/40 object-contain p-1"
+                  />
+                ) : (
+                  <span className="flex size-11 flex-none items-center justify-center rounded-xl bg-white/10 text-xs font-bold uppercase text-white/70">
+                    {(channel.Name ?? '?').slice(0, 2)}
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    {channel.ChannelNumber && (
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white/75">
+                        {channel.ChannelNumber}
+                      </span>
+                    )}
+                    <strong className="truncate text-sm">{channel.Name}</strong>
+                  </div>
+                  <p className="truncate text-xs text-[--muted]">
+                    {channel.CurrentProgram?.Name ?? t`Live stream`}
+                  </p>
+                </div>
+                <span
+                  className={cn(
+                    'flex size-8 flex-none items-center justify-center rounded-full text-lg',
+                    picked
+                      ? 'bg-brand-500 text-white'
+                      : 'bg-white/10 text-white/80'
+                  )}
+                >
+                  {picked ? <BiCheck /> : <BiPlus />}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={t`Watch live`}
+                onClick={() => picks.play(channel)}
+                className="flex size-8 flex-none items-center justify-center rounded-full bg-white/10 text-white/85 hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <BiPlay className="size-5" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {!visible.length && !pages.isFetching && (
+        <p className="py-8 text-center text-sm text-[--muted]">
+          {t`No channels found`}
+        </p>
+      )}
+      <div className="flex justify-center pt-1">
+        {pages.isFetching ? (
+          <p className="text-sm text-[--muted]">{t`Loading channels…`}</p>
+        ) : pages.isError ? (
+          <BarButton onClick={() => void pages.refetch()}>{t`Retry`}</BarButton>
+        ) : (
+          pages.hasNextPage && (
+            <BarButton onClick={() => void pages.fetchNextPage()}>
+              {t`Load more channels`}
+            </BarButton>
+          )
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -430,8 +531,10 @@ export default function SportsHub({
   exit: () => void;
   play: (channel: BaseItemDto) => void;
 }) {
+  const { client } = useSession();
   const [mode, setMode] = React.useState<Mode>(initial);
   const [selected, setSelected] = React.useState<BaseItemDto[]>([]);
+  const [layout, setLayout] = React.useState<MultiviewLayout>('grid');
   const nativeState = useNativeMultiviewState();
   const maxTiles = nativeState?.maxTiles ?? 4;
   const watching = mode === 'watch';
@@ -443,10 +546,6 @@ export default function SportsHub({
   };
   useAction('back', back);
   const toggle = (channel: BaseItemDto) => {
-    if (watching && selected.length === 1) {
-      if (hasNativeMultiview()) closeNativeMultiview();
-      setMode('choose');
-    }
     setSelected((items) =>
       items.some((c) => c.Id === channel.Id)
         ? items.filter((c) => c.Id !== channel.Id)
@@ -456,70 +555,111 @@ export default function SportsHub({
     );
   };
   const picks = { selected, maxTiles, toggle, play };
+
+  if (watching) {
+    return (
+      <Multiview
+        channels={selected}
+        initialLayout={layout}
+        maxTiles={maxTiles}
+        onSetChannels={setSelected}
+        open={(channel) => {
+          setMode('choose');
+          play(channel);
+        }}
+        onExit={back}
+      />
+    );
+  }
+
   return (
     <>
-      <div
-        data-nav-top
-        className={
-          watching && hasNativeMultiview()
-            ? 'fixed bottom-3 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full bg-black/80 px-3 py-1.5 backdrop-blur'
-            : 'flex flex-wrap items-center gap-2'
-        }
-      >
-        <BarButton onClick={back}>
-          {watching ? t`Edit channels` : t`Live TV`}
-        </BarButton>
-        {!watching && (
-          <>
-            <BarButton
-              className="aria-pressed:bg-white/25"
-              aria-pressed={mode === 'scores'}
-              onClick={() => setMode('scores')}
-            >{t`Match scores`}</BarButton>
-            <BarButton
-              className="aria-pressed:bg-white/25"
-              aria-pressed={mode === 'choose'}
-              onClick={() => setMode('choose')}
-            >{t`Channels`}</BarButton>
-            <BarButton
-              disabled={selected.length < 2}
-              className="bg-brand-600"
-              onClick={() => {
-                closePlayback();
-                setMode('watch');
-              }}
-            >
-              {t`Multiview`} ({selected.length}/{maxTiles})
-            </BarButton>
-          </>
-        )}
-      </div>
-      {watching ? (
-        <Multiview
-          channels={selected}
-          remove={toggle}
-          open={(channel) => {
-            setMode('choose');
-            play(channel);
-          }}
-        />
-      ) : (
-        <div
-          data-nav-start
-          className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-6"
-        >
-          {selected.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {selected.map((c) => (
-                <BarButton key={c.Id} onClick={() => toggle(c)}>
-                  {c.Name} ×
-                </BarButton>
-              ))}
-            </div>
-          )}
-          {mode === 'scores' ? <Scores {...picks} /> : <Choose {...picks} />}
+      <div data-nav-top className="flex flex-wrap items-center gap-2">
+        <BarButton onClick={back}>{t`Live TV`}</BarButton>
+        <BarButton
+          className="aria-pressed:bg-white/25"
+          aria-pressed={mode === 'scores'}
+          onClick={() => setMode('scores')}
+        >{t`Match scores`}</BarButton>
+        <BarButton
+          className="aria-pressed:bg-white/25"
+          aria-pressed={mode === 'choose'}
+          onClick={() => setMode('choose')}
+        >{t`Channels`}</BarButton>
+        <div className="ms-auto flex flex-wrap items-center gap-2">
+          <BarButton
+            aria-pressed={layout === 'grid'}
+            className="aria-pressed:bg-white/25"
+            onClick={() => setLayout('grid')}
+          >
+            <BiGridAlt className="size-4" />
+            {t`Grid`}
+          </BarButton>
+          <BarButton
+            aria-pressed={layout === 'focus'}
+            className="aria-pressed:bg-white/25"
+            onClick={() => setLayout('focus')}
+          >
+            <BiLayout className="size-4" />
+            {t`Focus`}
+          </BarButton>
+          <BarButton
+            disabled={selected.length < 2}
+            className="bg-brand-600 font-semibold text-white disabled:opacity-40"
+            onClick={() => {
+              closePlayback();
+              setMode('watch');
+            }}
+          >
+            {t`Launch Multiview`} ({selected.length}/{maxTiles})
+          </BarButton>
         </div>
-      )}
+      </div>
+
+      {/* Selected Multiview slots tray */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {Array.from({ length: maxTiles }, (_, idx) => {
+          const ch = selected[idx];
+          const logo = ch ? posterUrl(client, ch, { maxWidth: 96 }) : null;
+          return ch ? (
+            <button
+              key={ch.Id}
+              type="button"
+              onClick={() => toggle(ch)}
+              className="flex items-center gap-2 rounded-xl border border-brand-400/50 bg-brand-500/15 px-3 py-2 text-start transition-colors hover:bg-brand-500/25 focus-visible:ring-2 focus-visible:ring-white"
+            >
+              {logo && (
+                <img
+                  src={logo}
+                  alt=""
+                  className="size-6 flex-none rounded object-contain"
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate text-xs font-semibold">
+                {idx === 0 && layout === 'focus' ? t`Main · ` : ''}
+                {ch.Name}
+              </span>
+              <BiX className="size-4 flex-none text-white/70" />
+            </button>
+          ) : (
+            <div
+              key={idx}
+              className="flex items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.02] px-3 py-2 text-xs text-[--muted]"
+            >
+              {idx === 0 && layout === 'focus'
+                ? t`Main screen`
+                : t`Slot ${ph({ slot: idx + 1 })}`}
+            </div>
+          );
+        })}
+      </div>
+
+      <div
+        data-nav-start
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-6"
+      >
+        {mode === 'scores' ? <Scores {...picks} /> : <Choose {...picks} />}
+      </div>
     </>
   );
 }

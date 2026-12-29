@@ -7,6 +7,7 @@ import { Select } from '@aiostreams/ui/select';
 import { Badge } from '@aiostreams/ui/badge';
 import { BarButton } from '@/components/filter-bar';
 import { toast } from '@/lib/toast';
+import { useSession } from '@/lib/jellyfin/session';
 import {
   hasOndaEngine,
   invalidateNativeIptv,
@@ -14,6 +15,7 @@ import {
   nativePickLocalFile,
   nativeRefreshSource,
   nativeSaveSource,
+  profileKeyOf,
   useNativeSources,
   type NativeIptvSource,
 } from '@/lib/iptv/native';
@@ -66,7 +68,9 @@ export function NativeSourcesPanel({
   onSynced?: () => void;
 }) {
   const queryClient = useQueryClient();
-  const sources = useNativeSources();
+  const { client, user } = useSession();
+  const profileKey = profileKeyOf(client.base, user.Id);
+  const sources = useNativeSources(profileKey);
   const [draft, setDraft] = React.useState<Draft | null>(null);
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
@@ -105,6 +109,7 @@ export function NativeSourcesPanel({
     try {
       const saved = await nativeSaveSource({
         id: draft.id,
+        profileKey,
         kind: draft.kind,
         name: draft.name.trim(),
         m3uUrl: draft.m3uUrl.trim(),
@@ -134,7 +139,7 @@ export function NativeSourcesPanel({
   const refresh = async (id?: string) => {
     setBusyId(id ?? 'all');
     try {
-      await nativeRefreshSource(id);
+      await nativeRefreshSource(profileKey, id);
       await invalidateNativeIptv(queryClient);
       toast.success(t`IPTV guide refreshed`);
       onSynced?.();

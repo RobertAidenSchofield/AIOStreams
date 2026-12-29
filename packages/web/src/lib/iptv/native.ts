@@ -19,19 +19,23 @@ import {
 
 export type { NativeMultiviewState };
 
-export const LOCAL_IPTV_BASE = 'local-iptv://device';
 export const LOCAL_CHANNEL_PREFIX = 'local-iptv:ch:';
 export const LOCAL_PROGRAM_PREFIX = 'local-iptv:prog:';
 export const LOCAL_GROUP_PREFIX = 'local-iptv:grp:';
-
-export const isLocalOnlySession = (base: string | undefined) =>
-  base === LOCAL_IPTV_BASE;
 
 export const isLocalIptvId = (id: string | undefined | null): boolean =>
   typeof id === 'string' && id.startsWith('local-iptv:');
 
 export const isLocalGroupId = (id: string | undefined | null): boolean =>
   typeof id === 'string' && id.startsWith(LOCAL_GROUP_PREFIX);
+
+/** Deterministic source ID for local IPTV items so playback skips the listing roundtrip. */
+export const localSourceId = (itemId: string): string =>
+  `local-iptv-src-${itemId}`;
+
+/** Scopes native on-device IPTV sources to a single signed-in AIOStreams profile. */
+export const profileKeyOf = (base: string, userId: string | undefined): string =>
+  `${base}|${userId ?? ''}`;
 
 export function hasNativeIptv(): boolean {
   return shellHasNativeIptv();
@@ -69,6 +73,7 @@ export interface NativeIptvSource {
 
 export interface NativeIptvSourceInput {
   id?: string;
+  profileKey: string;
   kind: 'm3u' | 'xtream';
   name: string;
   m3uUrl?: string;
@@ -109,8 +114,8 @@ export interface NativeMatchResult {
 
 export const nativePickLocalFile = shellIptvPickFile;
 
-export const nativeListSources = () =>
-  shellIptvAsk<NativeIptvSource[]>('iptv-sources');
+export const nativeListSources = (profileKey: string) =>
+  shellIptvAsk<NativeIptvSource[]>('iptv-sources', { profileKey });
 
 export const nativeSaveSource = (input: NativeIptvSourceInput) =>
   shellIptvAsk<NativeIptvSource>(
@@ -122,20 +127,21 @@ export const nativeSaveSource = (input: NativeIptvSourceInput) =>
 export const nativeDeleteSource = (id: string) =>
   shellIptvAsk<{ deleted: string }>('iptv-source-delete', { id });
 
-export const nativeRefreshSource = (id?: string) =>
+export const nativeRefreshSource = (profileKey: string, id?: string) =>
   shellIptvAsk<NativeIptvSource | NativeIptvSource[]>(
     'iptv-source-refresh',
-    id ? { id } : {},
+    id ? { profileKey, id } : { profileKey },
     120_000
   );
 
-export const nativeGuideInfo = () =>
-  shellIptvAsk<NativeGuideInfo>('iptv-guide-info');
+export const nativeGuideInfo = (profileKey: string) =>
+  shellIptvAsk<NativeGuideInfo>('iptv-guide-info', { profileKey });
 
-export const nativeGroups = () =>
-  shellIptvAsk<NativeIptvGroup[]>('iptv-groups');
+export const nativeGroups = (profileKey: string) =>
+  shellIptvAsk<NativeIptvGroup[]>('iptv-groups', { profileKey });
 
 export async function nativeChannels(params: {
+  profileKey: string;
   group?: string;
   favorites?: boolean;
   query?: string;
@@ -151,13 +157,12 @@ export async function nativeChannels(params: {
 }
 
 export async function nativeChannelByNumber(
+  profileKey: string,
   number: string
 ): Promise<BaseItemDto | undefined> {
   const res = await shellIptvAsk<{ item?: BaseItemDto }>(
     'iptv-channel-number',
-    {
-      number,
-    }
+    { profileKey, number }
   );
   return res.item;
 }
@@ -190,27 +195,31 @@ export const nativeSetEpgOverride = (id: string, epgId: string) =>
 export const nativeScores = (league: string, date: string) =>
   shellIptvAsk<Fixture[]>('iptv-scores', { league, date }, 20_000);
 
-export const nativeMatchChannels = (teams: string[][], start: number) =>
+export const nativeMatchChannels = (
+  profileKey: string,
+  teams: string[][],
+  start: number
+) =>
   shellIptvAsk<NativeMatchResult[]>(
     'iptv-match-channels',
-    { teams, start },
+    { profileKey, teams, start },
     20_000
   );
 
-export function useNativeGuideInfo(enabled = true) {
+export function useNativeGuideInfo(profileKey: string, enabled = true) {
   return useQuery({
-    queryKey: ['native-iptv', 'guide-info'],
-    queryFn: nativeGuideInfo,
-    enabled: enabled && hasNativeIptv(),
+    queryKey: ['native-iptv', profileKey, 'guide-info'],
+    queryFn: () => nativeGuideInfo(profileKey),
+    enabled: enabled && hasNativeIptv() && !!profileKey,
     staleTime: 60_000,
   });
 }
 
-export function useNativeSources(enabled = true) {
+export function useNativeSources(profileKey: string, enabled = true) {
   return useQuery({
-    queryKey: ['native-iptv', 'sources'],
-    queryFn: nativeListSources,
-    enabled: enabled && hasNativeIptv(),
+    queryKey: ['native-iptv', profileKey, 'sources'],
+    queryFn: () => nativeListSources(profileKey),
+    enabled: enabled && hasNativeIptv() && !!profileKey,
     staleTime: 30_000,
   });
 }
@@ -231,6 +240,8 @@ export function invalidateNativeIptv(queryClient: QueryClient): Promise<void> {
 // Native Onda Multiview bridge controls
 // ---------------------------------------------------------------------------
 
+export type MultiviewLayout = 'grid' | 'focus';
+
 export interface NativeMultiviewTileSpec {
   id: string;
   itemId?: string;
@@ -241,9 +252,17 @@ export interface NativeMultiviewTileSpec {
 
 export function openNativeMultiview(
   tiles: NativeMultiviewTileSpec[],
-  opts: { readAheadSeconds?: number; standbyReconnect?: boolean } = {}
+  opts: {
+    layout?: MultiviewLayout;
+    readAheadSeconds?: number;
+    standbyReconnect?: boolean;
+  } = {}
 ): void {
   shellMultiviewSend('multiview-open', { tiles, ...opts });
+}
+
+export function setNativeMultiviewLayout(layout: MultiviewLayout): void {
+  shellMultiviewSend('multiview-layout', { layout });
 }
 
 export function setNativeMultiviewAudio(id: string | null): void {

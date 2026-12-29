@@ -71,7 +71,7 @@ import {
 } from './_components/channel-details';
 import { Guide, GuidePlaceholder, programmeAt } from './_components/guide';
 import { NativeSourcesPanel } from './_components/native-sources';
-import { hasNativeIptv } from '@/lib/iptv/native';
+import { hasNativeIptv, isLocalIptvId, localSourceId } from '@/lib/iptv/native';
 
 const SportsHub = React.lazy(() => import('./_components/sports-hub'));
 const WIDE = '(min-width: 1024px)';
@@ -168,11 +168,17 @@ export function LiveTvPage({
       : (lastView() ?? (!wide || tvLayout() ? 'list' : 'guide'));
   // Without a guide every row would be empty. A guide catalog marks the view, and
   // programmes from channels' own metas show on the lineup's first page.
-  const lineupStart = useChannelPages(ALL, { enabled: !!view.data });
-  const hasGuide =
+  const viewHasGuide =
     (view.data as { aiostreams?: { guide?: boolean } } | null | undefined)
-      ?.aiostreams?.guide === true ||
-    !!lineupStart.data?.pages[0]?.Items?.some((c) => c.CurrentProgram);
+      ?.aiostreams?.guide === true;
+  const lineupStart = useChannelPages(ALL, {
+    enabled: !!view.data && !viewHasGuide && group !== ALL,
+  });
+  const hasGuide =
+    viewHasGuide ||
+    !!(group === ALL ? pages : lineupStart).data?.pages[0]?.Items?.some(
+      (c) => c.CurrentProgram
+    );
   const guide = shownView === 'guide' && hasGuide;
   const guideRange = useGuideRange().data;
   const reminders = useReminders();
@@ -288,10 +294,13 @@ export function LiveTvPage({
   const shownProgrammes = shown ? schedules.get(shown.Id!) : undefined;
 
   const play = (channel: BaseItemDto) => {
+    const sourceId = isLocalIptvId(channel.Id)
+      ? localSourceId(channel.Id!)
+      : (lastVersions.get(channel.Id!)?.id ?? '');
     if (canPreview() && (!guide || wide))
       playDocked({
         itemId: channel.Id!,
-        sourceId: lastVersions.get(channel.Id!)?.id ?? '',
+        sourceId,
         startMs: 0,
       });
     else picker.play(channel);
@@ -346,8 +355,11 @@ export function LiveTvPage({
     numbers.type(e.key);
   };
   const fromStart = (programme: BaseItemDto) => {
+    const sourceId = isLocalIptvId(programme.Id)
+      ? localSourceId(programme.Id!)
+      : '';
     if (canPreview() && (!guide || wide))
-      playDocked({ itemId: programme.Id!, sourceId: '', startMs: 0 });
+      playDocked({ itemId: programme.Id!, sourceId, startMs: 0 });
     else picker.play(programme);
   };
   const remind = (programme: BaseItemDto) => {

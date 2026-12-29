@@ -255,6 +255,7 @@ export type ShellMessage =
   | {
       type: 'multiview-state';
       active: boolean;
+      layout?: 'grid' | 'focus';
       maxTiles: number;
       onda: boolean;
       tiles: {

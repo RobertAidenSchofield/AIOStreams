@@ -131,6 +131,9 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
                         useEngine = true,
                         standbyReconnect = wantStandby,
                         readAheadSeconds = wantReadAhead,
+                        startBufferMs = if (request.live) 500 else 1_000,
+                        resumeBufferMs = if (request.live) 1_000 else 2_000,
+                        engineStartTimeoutMs = if (request.live) 5_000L else 10_000L,
                     ),
                     DefaultDataSource.Factory(context, http),
                 )
@@ -203,10 +206,12 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
                 if (playbackState == Player.STATE_READY) {
                     if (!loaded) {
                         loaded = true
+                        listener?.onState(PlayerState(buffering = false, reconnecting = false, paused = !p.playWhenReady))
                         listener?.onEvent("loaded")
                         listener?.onEvent("restart")
                     } else if (seeking) {
                         seeking = false
+                        listener?.onState(PlayerState(buffering = false, seeking = false))
                         listener?.onEvent("restart")
                     }
                     p.videoFormat?.let { listener?.onVideo(it.width, it.height, it.frameRate.toDouble()) }

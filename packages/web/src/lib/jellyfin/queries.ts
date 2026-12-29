@@ -22,8 +22,8 @@ import type {
 import {
   hasNativeIptv,
   isLocalIptvId,
-  isLocalOnlySession,
   nativeItem,
+  profileKeyOf,
   useNativeGuideInfo,
 } from '@/lib/iptv/native';
 
@@ -59,14 +59,11 @@ function shownLibraries(
 
 function useViewsOptions() {
   const { client, user } = useSession();
-  const localOnly = isLocalOnlySession(client.base);
   return queryOptions({
     queryKey: [...useKey(), 'views'],
     meta: { cache: 'home' },
     queryFn: () =>
-      localOnly
-        ? Promise.resolve<BaseItemDtoQueryResult>({ Items: [] })
-        : client.get<BaseItemDtoQueryResult>('/UserViews', { userId: user.Id }),
+      client.get<BaseItemDtoQueryResult>('/UserViews', { userId: user.Id }),
     staleTime: 5 * 60_000,
   });
 }
@@ -78,10 +75,12 @@ export function useViews() {
 const liveTvView = (result: BaseItemDtoQueryResult) =>
   result.Items?.find((v) => v.CollectionType === 'livetv') ?? null;
 
-/** The server's Live TV, merged with native Android device IPTV when available. */
+/** The server's Live TV, merged with native Android device IPTV for this profile. */
 export function useLiveTvView() {
+  const { client, user } = useSession();
+  const profileKey = profileKeyOf(client.base, user.Id);
   const server = useQuery({ ...useViewsOptions(), select: liveTvView });
-  const native = useNativeGuideInfo();
+  const native = useNativeGuideInfo(profileKey);
   const data = React.useMemo(() => {
     const srv = server.data ?? null;
     const nat = native.data;

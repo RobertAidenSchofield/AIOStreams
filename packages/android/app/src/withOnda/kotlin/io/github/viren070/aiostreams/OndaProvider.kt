@@ -70,6 +70,9 @@ private class OndaMultiviewTileSession(
                     useEngine = true,
                     standbyReconnect = standbyReconnect,
                     readAheadSeconds = readAheadSeconds,
+                    startBufferMs = 500,
+                    resumeBufferMs = 1_000,
+                    engineStartTimeoutMs = 5_000L,
                 ),
                 DefaultDataSource.Factory(context, http),
             )

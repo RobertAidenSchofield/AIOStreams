@@ -2,7 +2,6 @@ import { t } from '@lingui/core/macro';
 import { storage } from '@/lib/storage';
 import { currentHost } from '@/lib/hosts';
 import { reached, unreachable } from './connection';
-import { isLocalOnlySession } from '@/lib/iptv/native';
 
 // The apps are their own clients, on the device they run on.
 // eslint-disable-next-line lingui/no-unlocalized-strings -- how the server lists sign-ins
@@ -171,10 +170,6 @@ export class JellyfinClient {
       signal?: AbortSignal;
     } = {}
   ): Promise<T> {
-    if (isLocalOnlySession(this.base)) {
-      if (path === '/Users/Me') return { Id: 'local-device', Name: 'Local IPTV', Configuration: {} } as T;
-      return { Items: [], TotalRecordCount: 0 } as T;
-    }
     const headers: Record<string, string> = {
       Authorization: this.authorization,
     };

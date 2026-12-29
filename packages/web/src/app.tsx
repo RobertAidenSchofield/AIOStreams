@@ -55,7 +55,6 @@ import { InputSetup } from './components/shell/input-setup';
 import { LinkCode } from './components/shell/link-code';
 import { CrashReportDialog } from './components/shell/crash-report';
 import { SplashEnd } from './lib/splash';
-import { isLocalOnlySession, LOCAL_IPTV_BASE } from './lib/iptv/native';
 
 /** The web app served at the Jellyfin API's `/web`. */
 export default function JellyfinWebApp() {
@@ -149,13 +148,6 @@ function Standalone() {
   const [asking, setAsking] = React.useState<string | null>(null);
 
   const choose = React.useCallback((server: SavedServer) => {
-    if (isLocalOnlySession(server.base)) {
-      setLinked(null);
-      setPicking(false);
-      setBase(LOCAL_IPTV_BASE);
-      navigate(to.live(), { replace: true });
-      return;
-    }
     enterServer(server);
     setLinked(null);
     setPicking(false);
@@ -250,8 +242,6 @@ function Standalone() {
             <ServerInfoProvider value={NO_SERVER_INFO}>
               <SharedPicker base={base} onOpen={openServer} onManage={leave} />
             </ServerInfoProvider>
-          ) : base && isLocalOnlySession(base) ? (
-            <LocalIptvSession changeServer={leave} />
           ) : base ? (
             <Session
               base={base}
@@ -304,31 +294,6 @@ function SharedPicker({
 
 const pageRendered = () =>
   webRouter.state.status === 'idle' && !!webRouter.state.resolvedLocation;
-
-function LocalIptvSession({ changeServer }: { changeServer: () => void }) {
-  const client = React.useMemo(() => new JellyfinClient(LOCAL_IPTV_BASE), []);
-  const user = React.useMemo(
-    () => ({ Id: 'local-device', Name: t`Local IPTV` }),
-    []
-  );
-  React.useEffect(() => {
-    document.title = t`AIOStreams · Local IPTV`;
-  }, []);
-  return (
-    <ServerInfoProvider value={NO_SERVER_INFO}>
-      <SessionProvider
-        client={client}
-        user={user}
-        switchUser={changeServer}
-        signOut={changeServer}
-        changeServer={changeServer}
-      >
-        <RouterProvider router={webRouter} />
-        <SplashEnd rendered={pageRendered} />
-      </SessionProvider>
-    </ServerInfoProvider>
-  );
-}
 
 function Session({
   base,

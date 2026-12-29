@@ -42,6 +42,8 @@ export type NativeMultiviewState = ShellAnswer<'multiview-state'>;
 export function shellMultiviewSend(
   type:
     | 'multiview-open'
+    | 'multiview-update'
+    | 'multiview-layout'
     | 'multiview-audio'
     | 'multiview-retry'
     | 'multiview-close'

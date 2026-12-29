@@ -1,14 +1,33 @@
 import React from 'react';
-import { t } from '@lingui/core/macro';
+import { ph, t } from '@lingui/core/macro';
+import {
+  BiExpand,
+  BiGridAlt,
+  BiLayout,
+  BiPlus,
+  BiRefresh,
+  BiTransfer,
+  BiUpArrowCircle,
+  BiVolumeFull,
+  BiVolumeMute,
+  BiX,
+} from 'react-icons/bi';
 import { BarButton } from '@/components/filter-bar';
 import { useSession } from '@/lib/jellyfin/session';
 import { requestPlaybackInfo } from '@/lib/jellyfin/playback-info';
 import type { BaseItemDto } from '@/lib/jellyfin/types';
 import { directUrl, needsAppPlayer, requiredHeaders } from '@/lib/playback/stream';
 import { playableSources } from '@/lib/playback/sources';
+import { posterUrl } from '@/lib/artwork/urls';
 import { usePageShown } from '@/lib/page-shown';
 import { usePlayerPage } from '@/app/player/page';
 import { settings } from '@/lib/settings';
+import {
+  ALL,
+  FAVOURITES,
+  useChannelGroups,
+  useChannelPages,
+} from '@/features/live-tv/live-tv';
 import {
   closeNativeMultiview,
   hasNativeMultiview,
@@ -16,36 +35,250 @@ import {
   openNativeMultiview,
   retryNativeMultiviewTile,
   setNativeMultiviewAudio,
+  setNativeMultiviewLayout,
   useNativeMultiviewState,
+  type MultiviewLayout,
   type NativeMultiviewTileSpec,
 } from '@/lib/iptv/native';
 import { cn } from '@aiostreams/ui/core/styling';
 
+const OSD_HIDE_MS = 4500;
+
+function ChannelThumb({
+  channel,
+  className,
+}: {
+  channel: BaseItemDto;
+  className?: string;
+}) {
+  const { client } = useSession();
+  const logo = posterUrl(client, channel, { maxWidth: 120 });
+  if (!logo) {
+    return (
+      <span
+        className={cn(
+          'flex flex-none items-center justify-center rounded-md bg-white/10 text-[10px] font-bold uppercase text-white/75',
+          className ?? 'size-7'
+        )}
+      >
+        {(channel.Name ?? '?').slice(0, 2)}
+      </span>
+    );
+  }
+  return (
+    <img
+      src={logo}
+      alt=""
+      className={cn(
+        'flex-none rounded-md bg-black/40 object-contain p-0.5',
+        className ?? 'size-7'
+      )}
+    />
+  );
+}
+
+/** Slide-over channel picker for adding or swapping a tile without leaving Multiview. */
+function InMultiviewDrawer({
+  mode,
+  selectedIds,
+  onPick,
+  onClose,
+}: {
+  mode: 'add' | 'swap';
+  selectedIds: Set<string>;
+  onPick: (channel: BaseItemDto) => void;
+  onClose: () => void;
+}) {
+  const { groups } = useChannelGroups();
+  const [group, setGroup] = React.useState<string>(ALL);
+  const [search, setSearch] = React.useState('');
+  const pages = useChannelPages(group, { query: search, pageSize: 60 });
+  const rows = pages.data?.pages.flatMap((p) => p.Items ?? []) ?? [];
+  const filtered = search.trim()
+    ? rows.filter((c) =>
+        [c.Name, c.ChannelNumber, c.CurrentProgram?.Name].some((s) =>
+          s?.toLowerCase().includes(search.trim().toLowerCase())
+        )
+      )
+    : rows;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex justify-end bg-black/50 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <aside
+        data-nav-start
+        className="flex h-full w-full max-w-md flex-col gap-3 border-s border-white/15 bg-gray-950/95 p-4 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">
+            {mode === 'add' ? t`Add channel` : t`Swap channel`}
+          </h2>
+          <button
+            type="button"
+            className="rounded-full bg-white/10 p-2 hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white"
+            aria-label={t`Close`}
+            onClick={onClose}
+          >
+            <BiX className="size-5" />
+          </button>
+        </div>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t`Search channels…`}
+          className="w-full rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-sm outline-none focus:border-brand-400"
+        />
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {groups.slice(0, 12).map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => setGroup(g.id)}
+              className={cn(
+                'flex-none rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                group === g.id
+                  ? 'bg-brand-500 text-white'
+                  : 'bg-white/10 text-white/80 hover:bg-white/20'
+              )}
+            >
+              {g.name}
+            </button>
+          ))}
+        </div>
+        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pe-1">
+          {filtered.map((ch) => {
+            const already = !!ch.Id && selectedIds.has(ch.Id);
+            return (
+              <button
+                key={ch.Id}
+                type="button"
+                disabled={already}
+                onClick={() => onPick(ch)}
+                className={cn(
+                  'flex w-full items-center gap-3 rounded-xl border p-2.5 text-start transition-colors focus-visible:ring-2 focus-visible:ring-white',
+                  already
+                    ? 'border-white/5 bg-white/[0.03] opacity-45'
+                    : 'border-white/10 bg-white/[0.06] hover:border-white/25 hover:bg-white/10'
+                )}
+              >
+                <ChannelThumb channel={ch} className="size-9" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    {ch.ChannelNumber && (
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white/75">
+                        {ch.ChannelNumber}
+                      </span>
+                    )}
+                    <span className="truncate text-sm font-semibold">
+                      {ch.Name}
+                    </span>
+                  </div>
+                  {ch.CurrentProgram?.Name && (
+                    <p className="truncate text-xs text-[--muted]">
+                      {ch.CurrentProgram.Name}
+                    </p>
+                  )}
+                </div>
+                {already && (
+                  <span className="text-[11px] font-medium text-brand-300">
+                    {t`Active`}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {!filtered.length && !pages.isFetching && (
+            <p className="py-8 text-center text-sm text-[--muted]">
+              {group === FAVOURITES
+                ? t`No favourite channels yet`
+                : t`No matching channels`}
+            </p>
+          )}
+          {pages.hasNextPage && (
+            <div className="pt-2 text-center">
+              <BarButton
+                disabled={pages.isFetchingNextPage}
+                onClick={() => void pages.fetchNextPage()}
+              >
+                {pages.isFetchingNextPage
+                  ? t`Loading…`
+                  : t`Load more channels`}
+              </BarButton>
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function DockButton({
+  icon,
+  label,
+  active,
+  danger,
+  disabled,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        'flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-white disabled:opacity-40',
+        active
+          ? 'bg-brand-500 text-white'
+          : danger
+            ? 'bg-red-500/20 text-red-200 hover:bg-red-500/35'
+            : 'bg-white/10 text-white/95 hover:bg-white/20'
+      )}
+    >
+      <span className="text-base">{icon}</span>
+      <span>{label}</span>
+    </button>
+  );
+}
+
 function BrowserTile({
   channel,
   audible,
-  listen,
-  open,
-  remove,
+  primary,
+  osd,
+  onFocusTile,
+  onActivate,
+  onExpand,
 }: {
   channel: BaseItemDto;
   audible: boolean;
-  listen(): void;
-  open(): void;
-  remove(): void;
+  primary?: boolean;
+  osd: boolean;
+  onFocusTile(): void;
+  onActivate(): void;
+  onExpand(): void;
 }) {
   const { client, user } = useSession();
   const video = React.useRef<HTMLVideoElement>(null);
   const [attempt, retry] = React.useReducer((n: number) => n + 1, 0);
   const [failed, setFailed] = React.useState(false);
-  const [paused, setPaused] = React.useState(false);
   const id = channel.Id!;
+
   React.useEffect(() => {
     const el = video.current!;
     let gone = false;
     let hls: { destroy(): void } | undefined;
     setFailed(false);
-    setPaused(false);
     const fail = () => {
       if (!gone) setFailed(true);
     };
@@ -72,9 +305,9 @@ function BrowserTile({
         const engine = new Hls({
           startPosition: -1,
           capLevelToPlayerSize: true,
-          maxBufferLength: 12,
-          maxMaxBufferLength: 24,
-          backBufferLength: 5,
+          maxBufferLength: 10,
+          maxMaxBufferLength: 20,
+          backBufferLength: 4,
         });
         hls = engine;
         engine.on(Hls.Events.ERROR, (_, data) => {
@@ -83,9 +316,7 @@ function BrowserTile({
         engine.loadSource(url);
         engine.attachMedia(el);
       } else el.src = url;
-      void el.play().catch(() => {
-        if (!gone) setPaused(true);
-      });
+      void el.play().catch(() => {});
     }
     void start().catch(fail);
     return () => {
@@ -97,63 +328,70 @@ function BrowserTile({
       el.load();
     };
   }, [client, user.Id, id, attempt]);
+
   return (
     <div
+      tabIndex={0}
+      role="button"
+      aria-label={channel.Name ?? t`Channel`}
+      onFocus={onFocusTile}
+      onClick={onActivate}
+      onDoubleClick={onExpand}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onActivate();
+        }
+      }}
       className={cn(
-        'relative min-h-0 min-w-0 overflow-hidden rounded-xl border-2 bg-black',
-        audible ? 'border-brand-500' : 'border-white/10'
+        'relative min-h-0 min-w-0 cursor-pointer overflow-hidden bg-black outline-none transition-all focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white',
+        audible
+          ? 'ring-2 ring-inset ring-brand-400'
+          : 'ring-1 ring-inset ring-white/10',
+        primary && 'row-span-full'
       )}
     >
       <video
         className="h-full w-full object-contain"
-        aria-label={channel.Name ?? t`Channel`}
         ref={video}
         muted={!audible}
         playsInline
         autoPlay
-        onPlaying={() => setPaused(false)}
-        onPause={() => setPaused(true)}
       />
-      <div className="absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/90 p-2 pb-5">
-        <button
-          type="button"
-          className="min-w-0 flex-1 truncate text-start text-sm font-semibold"
-          onClick={open}
-        >
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/85 via-black/40 to-transparent p-2.5 pb-6 transition-opacity duration-200',
+          osd ? 'opacity-100' : 'opacity-0'
+        )}
+      >
+        <ChannelThumb channel={channel} className="size-6" />
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white drop-shadow">
           {channel.Name}
-        </button>
-        <button
-          type="button"
-          className="rounded-full bg-black/70 px-3 py-1 text-xs"
-          aria-pressed={audible}
-          onClick={listen}
-        >
-          {audible ? t`Mute` : t`Listen`}
-        </button>
-        <button
-          type="button"
-          aria-label={t`Remove channel`}
-          className="rounded-full bg-black/70 px-2 py-1"
-          onClick={remove}
-        >
-          ×
-        </button>
+        </span>
+        {audible && (
+          <span className="flex items-center gap-1 rounded-full bg-brand-500/90 px-2 py-0.5 text-[11px] font-semibold text-white">
+            <BiVolumeFull className="size-3.5" />
+          </span>
+        )}
       </div>
-      {(failed || paused) && (
-        <div className="absolute inset-x-0 bottom-1 flex flex-wrap items-center justify-center gap-2 bg-black/80 p-1 text-sm">
-          {failed ? (
-            <>
-              <span>{t`Stream unavailable in Multiview`}</span>
-              <BarButton onClick={retry}>{t`Retry`}</BarButton>
-              <BarButton onClick={open}>{t`Open player`}</BarButton>
-            </>
-          ) : (
-            <BarButton
-              onClick={() =>
-                void video.current?.play().catch(() => setFailed(true))
-              }
-            >{t`Play`}</BarButton>
-          )}
+      {!osd && audible && (
+        <div className="pointer-events-none absolute bottom-2.5 start-2.5 flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
+          <BiVolumeFull className="size-3.5 text-brand-300" />
+          <span className="max-w-44 truncate">{channel.Name}</span>
+        </div>
+      )}
+      {failed && (
+        <div
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/80 p-3 text-center text-sm"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="text-red-300">
+            {t`Stream unavailable in Multiview`}
+          </span>
+          <div className="flex flex-wrap justify-center gap-2">
+            <BarButton onClick={retry}>{t`Retry`}</BarButton>
+            <BarButton onClick={onExpand}>{t`Open player`}</BarButton>
+          </div>
         </div>
       )}
     </div>
@@ -161,45 +399,76 @@ function BrowserTile({
 }
 
 /**
- * Transparent overlay grid driving native Android Onda Engine (or ExoPlayer fallback)
- * multiview sessions directly beneath the WebView/Renderer surface.
+ * Full-bleed Multiview controller supporting both native Android Onda Engine
+ * multi-stream playback and browser HTML/hls.js fallback, with auto-hiding HUD,
+ * 1-click audio focus, Grid / Focus layouts, Make Main, and live channel swapping.
  */
-function NativeMultiviewGrid({
+export function Multiview({
   channels,
-  remove,
+  initialLayout = 'grid',
+  maxTiles = 4,
+  onSetChannels,
   open,
+  onExit,
 }: {
   channels: BaseItemDto[];
-  remove: (channel: BaseItemDto) => void;
+  initialLayout?: MultiviewLayout;
+  maxTiles?: number;
+  onSetChannels: (next: BaseItemDto[]) => void;
   open: (channel: BaseItemDto) => void;
+  onExit: () => void;
 }) {
-  usePlayerPage(true);
+  const native = hasNativeMultiview();
+  usePlayerPage(native);
   const { client, user } = useSession();
-  const state = useNativeMultiviewState();
+  const shown = usePageShown();
+  const nativeState = useNativeMultiviewState();
+
+  const [layout, setLayout] = React.useState<MultiviewLayout>(initialLayout);
   const [sound, setSound] = React.useState<string | null>(
     () => channels[0]?.Id ?? null
   );
-  const [controlsShown, setControlsShown] = React.useState(true);
+  const [focusedId, setFocusedId] = React.useState<string | null>(
+    () => channels[0]?.Id ?? null
+  );
+  const [drawer, setDrawer] = React.useState<'add' | 'swap' | null>(null);
+  const [osd, setOsd] = React.useState(true);
+  const hideTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const wakeOsd = React.useCallback(() => {
+    setOsd(true);
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setOsd(false), OSD_HIDE_MS);
+  }, []);
+
+  React.useEffect(() => {
+    wakeOsd();
+    return () => clearTimeout(hideTimer.current);
+  }, [wakeOsd]);
+
   const channelKey = channels.map((c) => c.Id).join('|');
 
   React.useEffect(() => {
     if (sound && !channels.some((c) => c.Id === sound)) {
       const next = channels[0]?.Id ?? null;
       setSound(next);
-      setNativeMultiviewAudio(next);
+      if (native) setNativeMultiviewAudio(next);
     }
-  }, [channelKey, channels, sound]);
+    if (focusedId && !channels.some((c) => c.Id === focusedId)) {
+      setFocusedId(channels[0]?.Id ?? null);
+    }
+  }, [channelKey, channels, sound, focusedId, native]);
 
+  // Open / update native Onda multiview sessions (NativeMultiview reuses existing sessions by ID).
   React.useEffect(() => {
+    if (!native || !shown) return;
     let cancelled = false;
-    async function launch() {
+    async function syncNative() {
       const specs: NativeMultiviewTileSpec[] = await Promise.all(
         channels.map(async (c, i) => {
           const id = c.Id!;
           const audible = sound ? sound === id : i === 0;
-          if (isLocalIptvId(id)) {
-            return { id, itemId: id, audible };
-          }
+          if (isLocalIptvId(id)) return { id, itemId: id, audible };
           try {
             const info = await requestPlaybackInfo(client, user.Id!, id, {
               full: true,
@@ -222,189 +491,350 @@ function NativeMultiviewGrid({
       if (cancelled) return;
       const readAhead = Math.min(
         settings.player.ondaReadAheadSeconds.read(),
-        channels.length > 1 ? 8 : 15
+        channels.length > 1 ? 6 : 12
       );
       openNativeMultiview(specs, {
+        layout,
         readAheadSeconds: readAhead,
         standbyReconnect: false,
       });
     }
-    void launch();
-    return () => {
-      cancelled = true;
-      closeNativeMultiview();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reopen native grid only when tile membership changes
-  }, [channelKey, client, user.Id]);
+    void syncNative();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- NativeMultiview reuses live sessions when channelKey changes
+  }, [native, shown, channelKey, client, user.Id]);
 
-  const toggleSound = (id: string) => {
-    const next = sound === id ? null : id;
-    setSound(next);
-    setNativeMultiviewAudio(next);
+  // Cleanly release native sessions only when leaving Multiview.
+  React.useEffect(() => {
+    if (!native) return;
+    return () => closeNativeMultiview();
+  }, [native]);
+
+  if (!shown) return null;
+
+  const activeChannel =
+    channels.find((c) => c.Id === (focusedId ?? sound)) ?? channels[0];
+  const activeId = activeChannel?.Id ?? null;
+  const effectiveLayout: MultiviewLayout =
+    channels.length >= 2 ? layout : 'grid';
+
+  const selectAudio = (id: string) => {
+    setSound(id);
+    setFocusedId(id);
+    if (native) setNativeMultiviewAudio(id);
+    wakeOsd();
   };
 
-  return (
-    <div
-      data-ui="multiview"
-      data-native="true"
-      data-nav-start
-      className={cn(
-        'fixed inset-0 z-20 grid bg-transparent',
-        channels.length === 1
-          ? 'grid-cols-1 grid-rows-1'
-          : channels.length === 2
-            ? 'grid-cols-1 grid-rows-2 landscape:grid-cols-2 landscape:grid-rows-1'
-            : 'grid-cols-2 grid-rows-2'
-      )}
-    >
-      {channels.map((c) => {
-        const id = c.Id!;
-        const audible = sound === id;
-        const tile = state?.tiles.find((entry) => entry.id === id);
-        const statusLabel = tile?.failure
-          ? t`Unavailable`
-          : tile?.reconnecting
-            ? t`Reconnecting`
-            : tile?.buffering
-              ? t`Buffering…`
-              : (tile?.engine ?? t`Onda Engine`);
-        const res =
-          tile?.width && tile?.height ? `${tile.height}p` : undefined;
-        return (
-          <div
-            key={id}
-            className={cn(
-              'relative min-h-0 min-w-0 border-2 bg-transparent transition-colors',
-              audible ? 'border-brand-400' : 'border-white/15'
-            )}
-            onClick={() => setControlsShown((v) => !v)}
-          >
-            {controlsShown && (
-              <div
-                className="absolute inset-x-0 top-0 flex flex-wrap items-center gap-2 bg-gradient-to-b from-black/85 via-black/45 to-transparent p-2.5 pb-6"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  className="min-w-0 flex-1 truncate text-start text-sm font-semibold text-white drop-shadow"
-                  onClick={() => {
-                    closeNativeMultiview();
-                    open(c);
-                  }}
-                >
-                  {audible ? '♫ ' : ''}
-                  {c.Name}
-                </button>
-                <span className="rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-medium text-white/90">
-                  {statusLabel}
-                  {res ? ` · ${res}` : ''}
-                  {tile && tile.reconnects > 0
-                    ? ` · ${tile.reconnects}↻`
-                    : ''}
-                </span>
-                <button
-                  type="button"
-                  className={cn(
-                    'rounded-full px-3 py-1 text-xs font-medium',
-                    audible
-                      ? 'bg-brand-600 text-white'
-                      : 'bg-black/75 text-white/90 hover:bg-black/90'
-                  )}
-                  aria-pressed={audible}
-                  onClick={() => toggleSound(id)}
-                >
-                  {audible ? t`Mute` : t`Listen`}
-                </button>
-                <button
-                  type="button"
-                  aria-label={t`Full screen`}
-                  className="rounded-full bg-black/75 px-2.5 py-1 text-xs text-white/90 hover:bg-black/90"
-                  onClick={() => {
-                    closeNativeMultiview();
-                    open(c);
-                  }}
-                >
-                  {t`Expand`}
-                </button>
-                <button
-                  type="button"
-                  aria-label={t`Remove channel`}
-                  className="rounded-full bg-black/75 px-2 py-1 text-xs text-white/90 hover:bg-black/90"
-                  onClick={() => remove(c)}
-                >
-                  ×
-                </button>
-              </div>
-            )}
-            {tile?.failure && (
-              <div
-                className="absolute inset-x-0 bottom-2 flex flex-wrap items-center justify-center gap-2 bg-black/85 p-2 text-sm"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <span className="text-red-300">{tile.failure}</span>
-                <BarButton onClick={() => retryNativeMultiviewTile(id)}>
-                  {t`Retry`}
-                </BarButton>
-                <BarButton
-                  onClick={() => {
-                    closeNativeMultiview();
-                    open(c);
-                  }}
-                >
-                  {t`Open player`}
-                </BarButton>
-              </div>
+  const toggleMute = () => {
+    const next = sound ? null : activeId;
+    setSound(next);
+    if (native) setNativeMultiviewAudio(next);
+    wakeOsd();
+  };
+
+  const toggleLayout = () => {
+    const next: MultiviewLayout = effectiveLayout === 'grid' ? 'focus' : 'grid';
+    setLayout(next);
+    if (native) setNativeMultiviewLayout(next);
+    wakeOsd();
+  };
+
+  const promoteToMain = (id: string) => {
+    const target = channels.find((c) => c.Id === id);
+    if (!target || channels[0]?.Id === id) return;
+    onSetChannels([target, ...channels.filter((c) => c.Id !== id)]);
+    selectAudio(id);
+  };
+
+  const removeChannel = (id: string) => {
+    const rest = channels.filter((c) => c.Id !== id);
+    if (rest.length === 0) {
+      if (native) closeNativeMultiview();
+      onExit();
+      return;
+    }
+    onSetChannels(rest);
+    wakeOsd();
+  };
+
+  const expandChannel = (ch: BaseItemDto) => {
+    if (native) closeNativeMultiview();
+    open(ch);
+  };
+
+  const handleDrawerPick = (picked: BaseItemDto) => {
+    if (drawer === 'add' && channels.length < maxTiles) {
+      onSetChannels([...channels, picked]);
+      setFocusedId(picked.Id ?? null);
+    } else if (drawer === 'swap' && activeId) {
+      onSetChannels(channels.map((c) => (c.Id === activeId ? picked : c)));
+      if (sound === activeId) {
+        setSound(picked.Id ?? null);
+        if (native) setNativeMultiviewAudio(picked.Id ?? null);
+      }
+      setFocusedId(picked.Id ?? null);
+    }
+    setDrawer(null);
+    wakeOsd();
+  };
+
+  const renderTile = (c: BaseItemDto, index: number) => {
+    const id = c.Id!;
+    const audible = sound === id;
+    if (!native) {
+      return (
+        <BrowserTile
+          key={id}
+          channel={c}
+          audible={audible}
+          primary={effectiveLayout === 'focus' && index === 0}
+          osd={osd}
+          onFocusTile={() => {
+            setFocusedId(id);
+            wakeOsd();
+          }}
+          onActivate={() => selectAudio(id)}
+          onExpand={() => expandChannel(c)}
+        />
+      );
+    }
+
+    const tile = nativeState?.tiles.find((entry) => entry.id === id);
+    const statusLabel = tile?.failure
+      ? t`Unavailable`
+      : tile?.reconnecting
+        ? t`Reconnecting`
+        : tile?.buffering
+          ? t`Buffering…`
+          : (tile?.engine ?? t`Onda Engine`);
+    const res = tile?.width && tile?.height ? `${tile.height}p` : undefined;
+
+    return (
+      <div
+        key={id}
+        tabIndex={0}
+        role="button"
+        aria-label={c.Name ?? t`Channel`}
+        aria-pressed={audible}
+        onFocus={() => {
+          setFocusedId(id);
+          wakeOsd();
+        }}
+        onClick={() => selectAudio(id)}
+        onDoubleClick={() => expandChannel(c)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            selectAudio(id);
+          }
+        }}
+        className={cn(
+          'relative min-h-0 min-w-0 cursor-pointer bg-transparent outline-none transition-all focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white',
+          audible
+            ? 'ring-2 ring-inset ring-brand-400'
+            : 'ring-1 ring-inset ring-white/10'
+        )}
+      >
+        <div
+          className={cn(
+            'pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/85 via-black/40 to-transparent p-2.5 pb-6 transition-opacity duration-200',
+            osd || !!tile?.failure ? 'opacity-100' : 'opacity-0'
+          )}
+        >
+          <ChannelThumb channel={c} className="size-6" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-white drop-shadow">
+              {c.Name}
+            </p>
+            {c.CurrentProgram?.Name && (
+              <p className="truncate text-[11px] text-white/75 drop-shadow">
+                {c.CurrentProgram.Name}
+              </p>
             )}
           </div>
-        );
-      })}
-    </div>
-  );
-}
+          <span className="flex-none rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-medium text-white/90">
+            {statusLabel}
+            {res ? ` · ${res}` : ''}
+            {tile && tile.reconnects > 0 ? ` · ${tile.reconnects}↻` : ''}
+          </span>
+          {audible && (
+            <span className="flex flex-none items-center rounded-full bg-brand-500 px-2 py-0.5 text-xs text-white">
+              <BiVolumeFull className="size-3.5" />
+            </span>
+          )}
+        </div>
 
-export function Multiview({
-  channels,
-  remove,
-  open,
-}: {
-  channels: BaseItemDto[];
-  remove: (channel: BaseItemDto) => void;
-  open: (channel: BaseItemDto) => void;
-}) {
-  const [sound, setSound] = React.useState<string | null>(
-    () => channels[0]?.Id ?? null
+        {!osd && audible && !tile?.failure && (
+          <div className="pointer-events-none absolute bottom-2.5 start-2.5 flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
+            <BiVolumeFull className="size-3.5 text-brand-300" />
+            <span className="max-w-44 truncate">{c.Name}</span>
+          </div>
+        )}
+
+        {tile?.failure && (
+          <div
+            className="absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/85 p-2.5 text-sm backdrop-blur"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-red-300">{tile.failure}</span>
+            <DockButton
+              icon={<BiRefresh />}
+              label={t`Retry`}
+              onClick={() => retryNativeMultiviewTile(id)}
+            />
+            <DockButton
+              icon={<BiExpand />}
+              label={t`Open player`}
+              onClick={() => expandChannel(c)}
+            />
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const selectedIds = new Set(
+    channels.map((c) => c.Id).filter((id): id is string => !!id)
   );
-  const shown = usePageShown();
-  if (!shown) return null;
-  if (hasNativeMultiview()) {
-    return <NativeMultiviewGrid channels={channels} remove={remove} open={open} />;
-  }
+  const canMakeMain =
+    effectiveLayout === 'focus' &&
+    !!activeId &&
+    channels[0]?.Id !== activeId;
+
   return (
     <div
       data-ui="multiview"
-      data-nav-start
+      data-native={native ? 'true' : undefined}
+      onMouseMove={wakeOsd}
+      onTouchStart={wakeOsd}
       className={cn(
-        'grid min-h-0 flex-1 gap-2 pb-3',
-        channels.length === 1
-          ? 'grid-cols-1 grid-rows-1'
-          : channels.length === 2
-            ? 'grid-cols-1 grid-rows-2 landscape:grid-cols-2 landscape:grid-rows-1'
-            : 'grid-cols-2 grid-rows-2'
+        native ? 'fixed inset-0 z-20 bg-transparent' : 'relative min-h-0 flex-1 overflow-hidden rounded-2xl bg-black'
       )}
     >
-      {channels.map((c) => (
-        <BrowserTile
-          key={c.Id}
-          channel={c}
-          audible={sound === c.Id}
-          listen={() => setSound(sound === c.Id ? null : c.Id!)}
-          remove={() => {
-            if (sound === c.Id) setSound(null);
-            remove(c);
+      {effectiveLayout === 'focus' ? (
+        <div
+          data-nav-start
+          className="grid h-full w-full grid-rows-[2.2fr_1fr] landscape:grid-cols-[2.4fr_1fr] landscape:grid-rows-1"
+        >
+          {renderTile(channels[0], 0)}
+          <div
+            className={cn(
+              'grid min-h-0 min-w-0',
+              channels.length === 2
+                ? 'grid-cols-1 grid-rows-1'
+                : channels.length === 3
+                  ? 'grid-cols-2 grid-rows-1 landscape:grid-cols-1 landscape:grid-rows-2'
+                  : 'grid-cols-3 grid-rows-1 landscape:grid-cols-1 landscape:grid-rows-3'
+            )}
+          >
+            {channels.slice(1).map((c, idx) => renderTile(c, idx + 1))}
+          </div>
+        </div>
+      ) : (
+        <div
+          data-nav-start
+          className={cn(
+            'grid h-full w-full',
+            channels.length === 1
+              ? 'grid-cols-1 grid-rows-1'
+              : channels.length === 2
+                ? 'grid-cols-1 grid-rows-2 landscape:grid-cols-2 landscape:grid-rows-1'
+                : 'grid-cols-2 grid-rows-2'
+          )}
+        >
+          {channels.map((c, idx) => renderTile(c, idx))}
+        </div>
+      )}
+
+      {/* Auto-hiding glass bottom dock */}
+      <div
+        className={cn(
+          'pointer-events-none fixed inset-x-4 bottom-4 z-30 flex justify-center transition-all duration-200',
+          osd && !drawer
+            ? 'translate-y-0 opacity-100'
+            : 'translate-y-4 opacity-0'
+        )}
+      >
+        <div
+          className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-gray-950/85 px-3 py-2 shadow-2xl backdrop-blur-xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {activeChannel && (
+            <span className="hidden max-w-40 items-center gap-1.5 truncate px-2 text-xs font-semibold text-white/90 sm:flex">
+              <ChannelThumb channel={activeChannel} className="size-5" />
+              <span className="truncate">{activeChannel.Name}</span>
+            </span>
+          )}
+          <DockButton
+            icon={sound ? <BiVolumeFull /> : <BiVolumeMute />}
+            label={sound ? t`Mute` : t`Unmute`}
+            active={!!sound}
+            onClick={toggleMute}
+          />
+          {channels.length >= 2 && (
+            <DockButton
+              icon={effectiveLayout === 'grid' ? <BiLayout /> : <BiGridAlt />}
+              label={effectiveLayout === 'grid' ? t`Focus view` : t`Grid view`}
+              onClick={toggleLayout}
+            />
+          )}
+          {canMakeMain && activeId && (
+            <DockButton
+              icon={<BiUpArrowCircle />}
+              label={t`Make main`}
+              onClick={() => promoteToMain(activeId)}
+            />
+          )}
+          {activeChannel && (
+            <DockButton
+              icon={<BiExpand />}
+              label={t`Full screen`}
+              onClick={() => expandChannel(activeChannel)}
+            />
+          )}
+          {activeId && (
+            <DockButton
+              icon={<BiTransfer />}
+              label={t`Swap`}
+              onClick={() => setDrawer('swap')}
+            />
+          )}
+          {channels.length < maxTiles && (
+            <DockButton
+              icon={<BiPlus />}
+              label={t`Add (${ph({ count: channels.length })}/${ph({ max: maxTiles })})`}
+              onClick={() => setDrawer('add')}
+            />
+          )}
+          {activeId && (
+            <DockButton
+              icon={<BiX />}
+              label={t`Remove`}
+              danger
+              onClick={() => removeChannel(activeId)}
+            />
+          )}
+          <DockButton
+            icon={<BiX />}
+            label={t`Exit`}
+            onClick={() => {
+              if (native) closeNativeMultiview();
+              onExit();
+            }}
+          />
+        </div>
+      </div>
+
+      {drawer && (
+        <InMultiviewDrawer
+          mode={drawer}
+          selectedIds={selectedIds}
+          onPick={handleDrawerPick}
+          onClose={() => {
+            setDrawer(null);
+            wakeOsd();
           }}
-          open={() => open(c)}
         />
-      ))}
+      )}
     </div>
   );
 }
