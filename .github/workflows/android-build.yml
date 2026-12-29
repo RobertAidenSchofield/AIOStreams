@@ -85,7 +85,8 @@ jobs:
           # Without the configuration cache, which would keep the passwords.
           build() {
             ./gradlew --no-configuration-cache :app:assembleRelease \
-              -Paiostreams.version="$VERSION" -Paiostreams.versionCode="$code" "$@"
+              -Paiostreams.version="$VERSION" -Paiostreams.versionCode="$code" \
+              -Paiostreams.updateFeed="https://github.com/${{ github.repository }}/releases/download" "$@"
           }
           sum() { sha256sum "$1" | cut -d' ' -f1; }
           abis='arm64-v8a armeabi-v7a x86_64'

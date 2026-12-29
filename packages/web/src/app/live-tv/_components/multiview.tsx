@@ -42,7 +42,7 @@ import {
 } from '@/lib/iptv/native';
 import { cn } from '@aiostreams/ui/core/styling';
 
-const OSD_HIDE_MS = 4500;
+const OSD_HIDE_MS = 3500;
 
 function ChannelThumb({
   channel,
@@ -438,12 +438,19 @@ export function Multiview({
   const wakeOsd = React.useCallback(() => {
     setOsd(true);
     clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => setOsd(false), OSD_HIDE_MS);
-  }, []);
+    if (!drawer) {
+      hideTimer.current = setTimeout(() => setOsd(false), OSD_HIDE_MS);
+    }
+  }, [drawer]);
 
   React.useEffect(() => {
     wakeOsd();
-    return () => clearTimeout(hideTimer.current);
+    const onKey = () => wakeOsd();
+    window.addEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(hideTimer.current);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [wakeOsd]);
 
   const channelKey = channels.map((c) => c.Id).join('|');
@@ -747,8 +754,9 @@ export function Multiview({
 
       {/* Auto-hiding glass bottom dock */}
       <div
+        inert={!osd || !!drawer}
         className={cn(
-          'pointer-events-none fixed inset-x-4 bottom-4 z-30 flex justify-center transition-all duration-200',
+          'pointer-events-none fixed inset-x-4 bottom-4 z-30 flex justify-center transition-all duration-300',
           osd && !drawer
             ? 'translate-y-0 opacity-100'
             : 'translate-y-4 opacity-0'

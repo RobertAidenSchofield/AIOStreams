@@ -67,8 +67,18 @@ android {
         versionCode = providers.gradleProperty("aiostreams.versionCode").map(String::toInt).getOrElse(1)
         buildConfigField("String", "WEB_URL", "\"\"")
         val feed = providers.gradleProperty("aiostreams.updateFeed")
-            .getOrElse("https://github.com/Viren070/AIOStreams/releases/download")
+            .orElse(providers.environmentVariable("AIOSTREAMS_UPDATE_FEED"))
+            .getOrElse("https://github.com/RobertAidenSchofield/AIOStreams/releases/download")
+        val updateChannelPrefix = providers.gradleProperty("aiostreams.updateChannelPrefix")
+            .orElse(providers.environmentVariable("AIOSTREAMS_UPDATE_CHANNEL_PREFIX"))
+            .getOrElse(if (withOnda) "android-onda" else "android")
+        val allowDebugUpdates = providers.gradleProperty("aiostreams.allowUpdates")
+            .map(String::toBoolean)
+            .getOrElse(false)
         buildConfigField("String", "UPDATE_FEED", "\"$feed\"")
+        buildConfigField("String", "UPDATE_CHANNEL_PREFIX", "\"$updateChannelPrefix\"")
+        buildConfigField("boolean", "WITH_ONDA", "$withOnda")
+        buildConfigField("boolean", "ALLOW_UPDATES", "$allowDebugUpdates")
         resValue("string", "app_name", "AIOStreams")
         buildConfigField("boolean", "INSPECTABLE", "$inspectable")
     }
@@ -116,6 +126,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             isProfileable = inspectable
+            buildConfigField("boolean", "ALLOW_UPDATES", "true")
         }
     }
 
