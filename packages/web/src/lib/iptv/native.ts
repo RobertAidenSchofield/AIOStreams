@@ -1,0 +1,265 @@
+import React from 'react';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
+import type { Fixture } from '@aiostreams/core/src/builtins/m3u/sports';
+import type {
+  BaseItemDto,
+  BaseItemDtoQueryResult,
+  PlaybackInfoResponse,
+} from '@/lib/jellyfin/types';
+import {
+  shellHasNativeIptv,
+  shellHasNativeMultiview,
+  shellHasOndaEngine,
+  shellIptvAsk,
+  shellIptvPickFile,
+  shellMultiviewSend,
+  shellSubscribeMultiview,
+  type NativeMultiviewState,
+} from '@/lib/hosts/shell/iptv';
+
+export type { NativeMultiviewState };
+
+export const LOCAL_IPTV_BASE = 'local-iptv://device';
+export const LOCAL_CHANNEL_PREFIX = 'local-iptv:ch:';
+export const LOCAL_PROGRAM_PREFIX = 'local-iptv:prog:';
+export const LOCAL_GROUP_PREFIX = 'local-iptv:grp:';
+
+export const isLocalOnlySession = (base: string | undefined) =>
+  base === LOCAL_IPTV_BASE;
+
+export const isLocalIptvId = (id: string | undefined | null): boolean =>
+  typeof id === 'string' && id.startsWith('local-iptv:');
+
+export const isLocalGroupId = (id: string | undefined | null): boolean =>
+  typeof id === 'string' && id.startsWith(LOCAL_GROUP_PREFIX);
+
+export function hasNativeIptv(): boolean {
+  return shellHasNativeIptv();
+}
+
+export function hasNativeMultiview(): boolean {
+  return shellHasNativeMultiview();
+}
+
+export function hasOndaEngine(): boolean {
+  return shellHasOndaEngine();
+}
+
+export interface NativeIptvSource {
+  id: string;
+  kind: 'm3u' | 'xtream';
+  name: string;
+  hasUrl: boolean;
+  server: string;
+  username: string;
+  hasPassword: boolean;
+  hasEpgUrl: boolean;
+  isLocalM3u: boolean;
+  isLocalEpg: boolean;
+  format: 'ts' | 'm3u8' | string;
+  userAgent: string;
+  maxStreams: number;
+  refreshHours: number;
+  enabled: boolean;
+  lastSyncMs: number;
+  channelCount: number;
+  programCount: number;
+  lastError?: string;
+}
+
+export interface NativeIptvSourceInput {
+  id?: string;
+  kind: 'm3u' | 'xtream';
+  name: string;
+  m3uUrl?: string;
+  epgUrl?: string;
+  server?: string;
+  username?: string;
+  password?: string;
+  format?: string;
+  userAgent?: string;
+  headers?: Record<string, string>;
+  maxStreams?: number;
+  refreshHours?: number;
+  enabled?: boolean;
+  refresh?: boolean;
+}
+
+export interface NativeIptvGroup {
+  id: string;
+  name: string;
+  count: number;
+}
+
+export interface NativeGuideInfo {
+  startMs: number;
+  endMs: number;
+  hasGuide: boolean;
+  totalChannels: number;
+  sourceCount: number;
+}
+
+export interface NativeMatchResult {
+  id: string;
+  rank: number;
+  distance: number;
+  channel: BaseItemDto;
+  programme?: BaseItemDto;
+}
+
+export const nativePickLocalFile = shellIptvPickFile;
+
+export const nativeListSources = () =>
+  shellIptvAsk<NativeIptvSource[]>('iptv-sources');
+
+export const nativeSaveSource = (input: NativeIptvSourceInput) =>
+  shellIptvAsk<NativeIptvSource>(
+    'iptv-source-save',
+    input as unknown as Record<string, unknown>,
+    90_000
+  );
+
+export const nativeDeleteSource = (id: string) =>
+  shellIptvAsk<{ deleted: string }>('iptv-source-delete', { id });
+
+export const nativeRefreshSource = (id?: string) =>
+  shellIptvAsk<NativeIptvSource | NativeIptvSource[]>(
+    'iptv-source-refresh',
+    id ? { id } : {},
+    120_000
+  );
+
+export const nativeGuideInfo = () =>
+  shellIptvAsk<NativeGuideInfo>('iptv-guide-info');
+
+export const nativeGroups = () =>
+  shellIptvAsk<NativeIptvGroup[]>('iptv-groups');
+
+export async function nativeChannels(params: {
+  group?: string;
+  favorites?: boolean;
+  query?: string;
+  offset?: number;
+  limit?: number;
+  ids?: string[];
+}): Promise<BaseItemDtoQueryResult> {
+  const res = await shellIptvAsk<{ total: number; items: BaseItemDto[] }>(
+    'iptv-channels',
+    params as unknown as Record<string, unknown>
+  );
+  return { Items: res.items, TotalRecordCount: res.total };
+}
+
+export async function nativeChannelByNumber(
+  number: string
+): Promise<BaseItemDto | undefined> {
+  const res = await shellIptvAsk<{ item?: BaseItemDto }>(
+    'iptv-channel-number',
+    {
+      number,
+    }
+  );
+  return res.item;
+}
+
+export async function nativePrograms(
+  channelIds: string[],
+  fromMs: number,
+  toMs: number
+): Promise<BaseItemDtoQueryResult> {
+  if (!channelIds.length) return { Items: [], TotalRecordCount: 0 };
+  const res = await shellIptvAsk<{ total: number; items: BaseItemDto[] }>(
+    'iptv-programs',
+    { channelIds, fromMs, toMs }
+  );
+  return { Items: res.items, TotalRecordCount: res.total };
+}
+
+export const nativeItem = (id: string) =>
+  shellIptvAsk<BaseItemDto>('iptv-item', { id });
+
+export const nativePlaybackInfo = (id: string) =>
+  shellIptvAsk<PlaybackInfoResponse>('iptv-playback-info', { id });
+
+export const nativeToggleFavorite = (id: string) =>
+  shellIptvAsk<{ favorite: boolean }>('iptv-favorite', { id });
+
+export const nativeSetEpgOverride = (id: string, epgId: string) =>
+  shellIptvAsk<{ updated: boolean }>('iptv-epg-override', { id, epgId });
+
+export const nativeScores = (league: string, date: string) =>
+  shellIptvAsk<Fixture[]>('iptv-scores', { league, date }, 20_000);
+
+export const nativeMatchChannels = (teams: string[][], start: number) =>
+  shellIptvAsk<NativeMatchResult[]>(
+    'iptv-match-channels',
+    { teams, start },
+    20_000
+  );
+
+export function useNativeGuideInfo(enabled = true) {
+  return useQuery({
+    queryKey: ['native-iptv', 'guide-info'],
+    queryFn: nativeGuideInfo,
+    enabled: enabled && hasNativeIptv(),
+    staleTime: 60_000,
+  });
+}
+
+export function useNativeSources(enabled = true) {
+  return useQuery({
+    queryKey: ['native-iptv', 'sources'],
+    queryFn: nativeListSources,
+    enabled: enabled && hasNativeIptv(),
+    staleTime: 30_000,
+  });
+}
+
+export function invalidateNativeIptv(queryClient: QueryClient): Promise<void> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['native-iptv'] }),
+    queryClient.invalidateQueries({
+      predicate: (q) =>
+        q.queryKey[0] === 'jf' &&
+        typeof q.queryKey[3] === 'string' &&
+        (q.queryKey[3].startsWith('live-') || q.queryKey[3] === 'views'),
+    }),
+  ]).then(() => undefined);
+}
+
+// ---------------------------------------------------------------------------
+// Native Onda Multiview bridge controls
+// ---------------------------------------------------------------------------
+
+export interface NativeMultiviewTileSpec {
+  id: string;
+  itemId?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  audible?: boolean;
+}
+
+export function openNativeMultiview(
+  tiles: NativeMultiviewTileSpec[],
+  opts: { readAheadSeconds?: number; standbyReconnect?: boolean } = {}
+): void {
+  shellMultiviewSend('multiview-open', { tiles, ...opts });
+}
+
+export function setNativeMultiviewAudio(id: string | null): void {
+  shellMultiviewSend('multiview-audio', { id });
+}
+
+export function retryNativeMultiviewTile(id: string): void {
+  shellMultiviewSend('multiview-retry', { id });
+}
+
+export function closeNativeMultiview(): void {
+  shellMultiviewSend('multiview-close');
+}
+
+export function useNativeMultiviewState(): NativeMultiviewState | null {
+  const [state, setState] = React.useState<NativeMultiviewState | null>(null);
+  React.useEffect(() => shellSubscribeMultiview(setState), []);
+  return state;
+}

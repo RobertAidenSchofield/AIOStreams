@@ -3,7 +3,7 @@ import { Trans } from '@lingui/react/macro';
 import React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
-import { BiDotsVerticalRounded, BiPlus } from 'react-icons/bi';
+import { BiDotsVerticalRounded, BiPlus, BiTv } from 'react-icons/bi';
 import { Button, IconButton } from '@aiostreams/ui/button';
 import {
   ContextMenu,
@@ -32,6 +32,11 @@ import { JellyfinClient } from '@/lib/jellyfin/client';
 import { readCredentials } from '@/lib/jellyfin/credentials';
 import { endSession } from '@/lib/jellyfin/session';
 import {
+  hasNativeIptv,
+  hasOndaEngine,
+  LOCAL_IPTV_BASE,
+} from '@/lib/iptv/native';
+import {
   checkServer,
   findServer,
   forgetServer,
@@ -58,10 +63,12 @@ function AddServer({
   initial,
   onAdded,
   onBack,
+  onLocalIptv,
 }: {
   initial?: string | null;
   onAdded(server: SavedServer): void;
   onBack?: () => void;
+  onLocalIptv?: () => void;
 }) {
   const [address, setAddress] = React.useState(initial ?? '');
   const [busy, setBusy] = React.useState(false);
@@ -118,7 +125,17 @@ function AddServer({
       >
         <Trans>Connect</Trans>
       </Button>
-      <LinkRow links={[!!onBack && { label: t`Back`, onClick: onBack }]} />
+      <LinkRow
+        links={[
+          !!onLocalIptv && {
+            label: hasOndaEngine()
+              ? t`Open Local IPTV (Onda Engine)`
+              : t`Open Local IPTV`,
+            onClick: onLocalIptv,
+          },
+          !!onBack && { label: t`Back`, onClick: onBack },
+        ]}
+      />
     </form>
   );
 }
@@ -345,12 +362,14 @@ function ServerList({
   onSignOut,
   onForget,
   onAdd,
+  onLocalIptv,
 }: {
   servers: SavedServer[];
   onChoose(server: SavedServer): void;
   onSignOut(server: SavedServer): void;
   onForget(server: SavedServer): void;
   onAdd(): void;
+  onLocalIptv?: () => void;
 }) {
   return (
     <div className="space-y-8">
@@ -374,6 +393,31 @@ function ServerList({
             onForget={() => onForget(server)}
           />
         ))}
+        {onLocalIptv && (
+          <motion.li
+            variants={TILE}
+            transition={SPRING}
+            className="w-full sm:w-72"
+          >
+            <button
+              type="button"
+              onClick={onLocalIptv}
+              className="group/server flex h-full w-full flex-col overflow-hidden rounded-2xl border border-brand-500/40 bg-gray-950/80 text-start shadow-xl transition-colors hover:border-brand-400 focus-visible:border-brand-400"
+            >
+              <span className="relative flex h-28 w-full flex-none items-center justify-center overflow-hidden bg-brand-500/10">
+                <BiTv className="size-12 text-brand-300 transition-transform group-hover/server:scale-105 group-focus-visible/server:scale-105" />
+              </span>
+              <span className="flex w-full flex-1 flex-col gap-2 p-4">
+                <span className="block font-semibold">
+                  {hasOndaEngine() ? t`Local IPTV · Onda` : t`Local IPTV`}
+                </span>
+                <span className="text-xs text-[--muted]">
+                  {t`M3U, Xtream, XMLTV guide & native Multiview on this device — no server required.`}
+                </span>
+              </span>
+            </button>
+          </motion.li>
+        )}
         <motion.li
           variants={TILE}
           transition={SPRING}
@@ -440,6 +484,16 @@ export function ServersPage({
     },
   });
 
+  const openLocalIptv = hasNativeIptv()
+    ? () =>
+        onChoose({
+          base: LOCAL_IPTV_BASE,
+          name: hasOndaEngine() ? t`Local IPTV (Onda)` : t`Local IPTV`,
+          logo: null,
+          lastUsed: Date.now(),
+        })
+    : undefined;
+
   return (
     <Screen name="servers" className={adding ? undefined : 'max-w-5xl'}>
       <motion.div {...RISE}>
@@ -450,6 +504,7 @@ export function ServersPage({
                 initial={address}
                 onAdded={onChoose}
                 onBack={servers.length ? () => setAdding(false) : undefined}
+                onLocalIptv={openLocalIptv}
               />
             ) : (
               <ServerList
@@ -464,6 +519,7 @@ export function ServersPage({
                   confirmForget.open();
                 }}
                 onAdd={() => setAdding(true)}
+                onLocalIptv={openLocalIptv}
               />
             )}
           </motion.div>

@@ -45,6 +45,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import io.github.viren070.aiostreams.bridge.AppIdentity
 import io.github.viren070.aiostreams.bridge.Page
 import io.github.viren070.aiostreams.downloads.DownloadChannel
+import io.github.viren070.aiostreams.iptv.IptvChannel
+import io.github.viren070.aiostreams.iptv.NativeMultiview
 import io.github.viren070.aiostreams.logs.AppLog
 import io.github.viren070.aiostreams.mpv.MpvEngine
 import io.github.viren070.aiostreams.natives.EngineHost
@@ -76,6 +78,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var page: Page
     private lateinit var playback: Playback
     private lateinit var player: PlayerChannel
+    private lateinit var iptv: IptvChannel
+    private lateinit var multiview: NativeMultiview
     private lateinit var downloads: DownloadChannel
     private lateinit var updater: Updater
     private lateinit var pip: PictureInPicture
@@ -114,6 +118,20 @@ class MainActivity : ComponentActivity() {
         picked?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(it.resultCode, it.data))
         picked = null
     }
+    private var pendingIptvFile: ((String?) -> Unit)? = null
+    private val pickIptvFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val cb = pendingIptvFile
+        pendingIptvFile = null
+        val uri = result.data?.data?.takeIf { result.resultCode == RESULT_OK }
+        if (uri != null && uri.scheme == "content") {
+            runCatching {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            cb?.invoke(uri.toString())
+        } else {
+            cb?.invoke(null)
+        }
+    }
     private val voice = Voice(this) { page.send(it) }
     private lateinit var frameRates: FrameRateMatch
     /** False when onCreate only showed the outdated WebView message. */
@@ -150,10 +168,18 @@ class MainActivity : ComponentActivity() {
             val devUrl = BuildConfig.WEB_URL.ifEmpty { null }
             WebViewPage(this, onTv(), devUrl, ::chooseFiles, players::open, ::onRendererGone, thumbnail)
         }
+        iptv = IptvChannel(this, send = { page.send(it) }, pickLocalFile = ::chooseIptvFile)
+        multiview = NativeMultiview(
+            this,
+            resolveLocal = iptv::resolveForPlayback,
+            send = { page.send(it) },
+            onActiveChanged = ::onMultiviewChanged,
+        )
         val splash = View(this).apply { setBackgroundResource(R.drawable.splash) }
         this.splash = splash
         setContentView(FrameLayout(this).apply {
             addView(playback.stage, MATCH_PARENT, MATCH_PARENT)
+            addView(multiview.stage, MATCH_PARENT, MATCH_PARENT)
             addView(page.view, MATCH_PARENT, MATCH_PARENT)
             addView(splash, MATCH_PARENT, MATCH_PARENT)
         })
@@ -269,7 +295,12 @@ class MainActivity : ComponentActivity() {
     private fun onMessage(type: String, message: JsonObject) {
         // Loaded, so its storage can be read; it stays under the splash until it moves.
         if (renderer.moveDue) return chooseRenderer(true)
-        if (player.handle(type, message) || downloads.handle(type, message) || updater.handle(type, message)) return
+        if (player.handle(type, message) ||
+            iptv.handle(type, message) ||
+            multiview.handle(type, message) ||
+            downloads.handle(type, message) ||
+            updater.handle(type, message)
+        ) return
         if (toEngine(type, message)) return
         when (type) {
             "app-info" -> page.send(buildJsonObject {
@@ -282,6 +313,9 @@ class MainActivity : ComponentActivity() {
                 put("player", playback.engine.description)
                 put("ac3Encoder", AudioEncoder.has("ac3"))
                 put("renderer", renderer.chosen)
+                put("onda", OndaProvider.factory != null)
+                put("nativeIptv", true)
+                put("multiviewMaxTiles", multiview.maxTiles())
             })
             "renderer" -> chooseRenderer(message["own"]?.jsonPrimitive?.booleanOrNull == true)
             "fullscreen" -> setFullscreen(message["value"]?.jsonPrimitive?.booleanOrNull ?: !screen.fullscreen)
@@ -496,11 +530,18 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
+    private fun onMultiviewChanged(on: Boolean) {
+        if (on) playback.showVideo(false)
+        val playing = player.session.playWhenReady && player.session.playbackState != Player.STATE_IDLE
+        screen.keepAwake(on || playing)
+        focus.update(on || playing)
+    }
+
     private fun onPlayerChanged() {
         val session = player.session
         val playing = session.playWhenReady && session.playbackState != Player.STATE_IDLE
-        screen.keepAwake(playing)
-        focus.update(playing)
+        screen.keepAwake(playing || multiview.isActive)
+        focus.update(playing || multiview.isActive)
         pip.update(playing && session.item?.pip == true, session.videoSize)
         noteDoing()
     }
@@ -587,6 +628,24 @@ class MainActivity : ComponentActivity() {
             put("type", "fullscreen")
             put("value", on)
         })
+    }
+
+    private fun chooseIptvFile(callback: (String?) -> Unit) {
+        pendingIptvFile?.invoke(null)
+        pendingIptvFile = callback
+        val open = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            .setType("*/*")
+        val canOpen = packageManager.queryIntentActivities(open, 0)
+            .any { it.activityInfo.packageName != TV_STUBS }
+        try {
+            pickIptvFile.launch(if (canOpen) open else Intent(Intent.ACTION_GET_CONTENT).setType("*/*"))
+        } catch (_: ActivityNotFoundException) {
+            pendingIptvFile = null
+            Toast.makeText(this, "No file picker available on this device. Enter a URL instead.", Toast.LENGTH_SHORT).show()
+            callback(null)
+        }
     }
 
     /** Any type: subtitle formats rarely carry a MIME type the picker knows, and the page checks the name. */
@@ -691,6 +750,7 @@ class MainActivity : ComponentActivity() {
         if (started) {
             updater.onResume()
             playback.engine.resumed()
+            multiview.resumed()
         }
         // Not in onStart, which runs before the lifecycle reaches STARTED.
         noteDoing()
@@ -729,6 +789,9 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations && !isInPictureInPictureMode && !background && !playback.engine.backgrounded()) {
             player.change(Change(paused = true))
         }
+        if (!isChangingConfigurations) {
+            multiview.backgrounded()
+        }
         noteDoing()
     }
 
@@ -744,6 +807,8 @@ class MainActivity : ComponentActivity() {
         passthrough.release()
         youtube.release()
         playback.engine.release()
+        multiview.release()
+        iptv.release()
         page.destroy()
         super.onDestroy()
     }

@@ -207,6 +207,9 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
             report({
               ...(m.durationMs !== undefined && { durationMs: m.durationMs }),
               ...(m.paused !== undefined && { paused: m.paused }),
+              ...(m.reconnecting !== undefined && {
+                reconnecting: m.reconnecting,
+              }),
               ...((m.buffering !== undefined || m.seeking !== undefined) && {
                 waiting: buffering || seeking,
               }),
@@ -570,5 +573,7 @@ export function playerSettings() {
     gpuSubtitles: video.gpuSubtitles.read(),
     audioDevice: audio.device.read(),
     superResolution: video.superResolution.read(),
+    ondaStandbyReconnect: settings.player.ondaStandbyReconnect.read(),
+    ondaReadAheadSeconds: settings.player.ondaReadAheadSeconds.read(),
   };
 }

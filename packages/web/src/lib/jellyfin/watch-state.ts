@@ -3,6 +3,11 @@ import { useSession } from './session';
 import { useFeature } from './server-info';
 import type { BaseItemDto, BaseItemDtoQueryResult } from './types';
 import { useKey } from './queries';
+import {
+  invalidateNativeIptv,
+  isLocalIptvId,
+  nativeToggleFavorite,
+} from '@/lib/iptv/native';
 
 /** Watch-state edits change every list, so each one refreshes them all. */
 export function useRefreshAll() {
@@ -141,15 +146,22 @@ export const offersFavourite = (type: BaseItemDto['Type'], favorite: boolean) =>
 
 export function useSetFavorite() {
   const { client, user } = useSession();
+  const queryClient = useQueryClient();
   const refresh = useRefreshEdited();
   return useMutation({
-    mutationFn: (v: { itemId: string; favorite: boolean }) => {
+    mutationFn: async (v: { itemId: string; favorite: boolean }) => {
+      if (isLocalIptvId(v.itemId)) {
+        return nativeToggleFavorite(v.itemId);
+      }
       const path = `/UserFavoriteItems/${v.itemId}`;
       return v.favorite
         ? client.post(path, undefined, { userId: user.Id })
         : client.delete(path, { userId: user.Id });
     },
-    onSettled: (_data, _error, v) => refresh(v.itemId),
+    onSettled: (_data, _error, v) => {
+      if (isLocalIptvId(v.itemId)) void invalidateNativeIptv(queryClient);
+      return refresh(v.itemId);
+    },
   });
 }
 

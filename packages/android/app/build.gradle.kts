@@ -34,17 +34,22 @@ val bundleWebApp = tasks.register<BundleWebApp>("bundleWebApp") {
 
 val inspectable = providers.gradleProperty("aiostreams.inspectable").map(String::toBoolean).getOrElse(false)
 
-val withOnda = providers.gradleProperty("ondaRoot").isPresent
+val ondaRootPath = providers.gradleProperty("ondaRoot")
+    .orElse(providers.environmentVariable("ONDA_ROOT"))
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+val withOnda = ondaRootPath != null
 val ondaAbis = listOf("armeabi-v7a", "arm64-v8a")
 
 android {
     if (withOnda) {
-        val root = rootProject.file(providers.gradleProperty("ondaRoot").get())
+        val root = rootProject.file(ondaRootPath!!)
         val jni = root.resolve("android/app/src/main/jniLibs")
         for (abi in ondaAbis) {
             for (library in listOf("libAetherNative.so", "libc++_shared.so")) {
                 require(jni.resolve("$abi/$library").length() > 0L) {
-                    "Missing $abi/$library. Run the Onda native build for both ARM targets."
+                    "Missing $abi/$library under $jni. Run the Onda native build for both ARM targets."
                 }
             }
         }
@@ -53,7 +58,6 @@ android {
     namespace = "io.github.viren070.aiostreams"
 
     defaultConfig {
-        manifestPlaceholders["primaryAction"] = if (withOnda) "io.github.viren070.aiostreams.OPEN_LIBRARY" else "android.intent.action.MAIN"
         manifestPlaceholders["localTv"] = withOnda.toString()
         applicationId = "io.github.viren070.aiostreams"
         // CI names nightlies and counts builds; release-please keeps version.txt.
@@ -127,7 +131,7 @@ androidComponents {
             if (withOnda) "src/withOnda/kotlin" else "src/withoutOnda/kotlin"
         )
         if (withOnda) {
-            val root = rootProject.file(providers.gradleProperty("ondaRoot").get())
+            val root = rootProject.file(ondaRootPath!!)
             variant.sources.jniLibs?.addStaticSourceDirectory(root.resolve("android/app/src/main/jniLibs").absolutePath)
         }
         variant.sources.assets?.addGeneratedSourceDirectory(bundleWebApp, BundleWebApp::output)
@@ -138,10 +142,12 @@ dependencies {
     implementation(project(":bridge"))
     implementation(project(":logs"))
     implementation(project(":playback"))
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.hls)
+    implementation(libs.kotlinx.coroutines.android)
     if (withOnda) {
         implementation(project(":ondaEngine"))
-        implementation(libs.androidx.media3.ui)
-        implementation(libs.kotlinx.coroutines.android)
     }
     implementation(project(":mpv"))
     implementation(project(":exoplayer"))

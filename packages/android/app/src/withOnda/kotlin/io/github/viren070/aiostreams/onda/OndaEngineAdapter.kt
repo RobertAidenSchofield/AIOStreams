@@ -1,6 +1,7 @@
 package io.github.viren070.aiostreams.onda
 
 import android.content.Context
+import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -25,7 +26,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** A fresh Onda session per file isolates credentials and cancels any pending live reconnect. */
+/**
+ * Adapts [OndaPlayer] to AIOStreams' [Engine] interface.
+ *
+ * Reuses a healthy live session during rapid channel zapping when headers and
+ * engine settings match; isolates credentials by recreating the session whenever
+ * headers change, when crossing between VOD and live, or after a fatal failure.
+ */
 @OptIn(UnstableApi::class)
 internal class OndaEngineAdapter(private val context: Context) : Engine {
     override val description = "Onda Engine / Media3"
@@ -34,6 +41,14 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
     private var listener: Engine.Listener? = null
     private var session: OndaPlayer? = null
     private var controls = Change(paused = false, volume = 1.0, muted = false, speed = 1.0)
+    private var standbyReconnect = true
+    private var readAheadSeconds = 8
+    private var activeLive = false
+    private var activeHeaders: Map<String, String> = emptyMap()
+    private var activeStandby = true
+    private var activeReadAhead = 8
+    private var audioEntries: List<Pair<Tracks.Group, Int>> = emptyList()
+    private var subtitleEntries: List<Pair<Tracks.Group, Int>> = emptyList()
     private var visible = true
     private var released = false
     private var loaded = false
@@ -51,8 +66,18 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
 
     override fun start(listener: Engine.Listener) {
         this.listener = listener
-        listener.onState(PlayerState(idle = true, paused = false, volume = 1.0, maxVolume = 1.0,
-            muted = false, speed = 1.0, audio = Pick(null), subtitle = Pick(null)))
+        listener.onState(
+            PlayerState(
+                idle = true,
+                paused = false,
+                volume = 1.0,
+                maxVolume = 1.0,
+                muted = false,
+                speed = 1.0,
+                audio = Pick(null),
+                subtitle = Pick(null),
+            )
+        )
         listener.onTracks(emptyList())
         listener.onChapters(emptyList())
     }
@@ -66,35 +91,105 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
 
     override fun load(request: LoadRequest) = dispatch {
         if (request.append) return@dispatch
-        close()
+        val wantStandby = request.live && standbyReconnect
+        val wantReadAhead = readAheadSeconds.coerceIn(2, 60)
+        val reusable = session?.takeIf {
+            request.live &&
+                activeLive &&
+                activeHeaders == request.headers &&
+                activeStandby == wantStandby &&
+                activeReadAhead == wantReadAhead &&
+                it.state.value.failure == null
+        }
+
+        if (reusable == null) {
+            close()
+        } else {
+            main.removeCallbacks(poll)
+            loaded = false
+            seeking = false
+            audioEntries = emptyList()
+            subtitleEntries = emptyList()
+            last = PlayerState()
+        }
+
         listener?.onEvent("start")
-        listener?.onState(PlayerState(idle = false, buffering = true))
+        listener?.onState(PlayerState(idle = false, buffering = true, reconnecting = false))
         listener?.onTracks(emptyList())
         listener?.onChapters(emptyList())
-        val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(request.headers)
-        val current = try {
-            OndaPlayer(context, OndaSettings(useEngine = true), DefaultDataSource.Factory(context, http))
-        } catch (_: RuntimeException) {
-            listener?.onUnplayable("Onda session initialization failed")
-            return@dispatch
+
+        val current = reusable ?: run {
+            val http = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(15_000)
+                .setDefaultRequestProperties(request.headers)
+            val created = try {
+                OndaPlayer(
+                    context,
+                    OndaSettings(
+                        useEngine = true,
+                        standbyReconnect = wantStandby,
+                        readAheadSeconds = wantReadAhead,
+                    ),
+                    DefaultDataSource.Factory(context, http),
+                )
+            } catch (_: RuntimeException) {
+                listener?.onUnplayable("Onda session initialization failed")
+                return@dispatch
+            }
+            session = created
+            activeHeaders = request.headers
+            activeStandby = wantStandby
+            activeReadAhead = wantReadAhead
+            attachListeners(created)
+            view?.player = created.player
+            created
         }
-        session = current
+
+        activeLive = request.live
         val p = current.player
-        view?.player = p
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setPreferredAudioLanguages(*request.audioLanguages.toTypedArray())
             .setPreferredTextLanguages(*request.subtitleLanguages.toTypedArray())
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, request.subtitleMode == SubtitleMode.NONE)
             .setSelectUndeterminedTextLanguage(request.subtitleMode == SubtitleMode.ALWAYS)
             .setIgnoredTextSelectionFlags(if (request.subtitleMode == SubtitleMode.FORCED) C.SELECTION_FLAG_DEFAULT else 0)
             .build()
+
+        try {
+            current.play(
+                OndaStream(request.url, request.live, request.headers),
+                if (request.live) 0L else request.startMs.toLong().coerceAtLeast(0L),
+            )
+            applyControls(controls)
+            main.post(poll)
+        } catch (_: RuntimeException) {
+            close()
+            listener?.onUnplayable("Onda could not open media")
+        }
+    }
+
+    private fun attachListeners(current: OndaPlayer) {
+        val p = current.player
         p.addAnalyticsListener(object : AnalyticsListener {
-            override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
-                initializedTimestampMs: Long, initializationDurationMs: Long) {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
                 if (session === current) decoder = decoderName
             }
-            override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
-                initializedTimestampMs: Long, initializationDurationMs: Long) {
+
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
                 if (session === current) audioDecoder = decoderName
             }
         })
@@ -102,30 +197,26 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
             override fun onTracksChanged(tracks: Tracks) {
                 if (session === current) reportTracks(tracks)
             }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (session !== current) return
                 if (playbackState == Player.STATE_READY) {
-                    if (!loaded) listener?.onEvent("loaded")
-                    loaded = true
-                    if (seeking) listener?.onEvent("restart")
-                    seeking = false
+                    if (!loaded) {
+                        loaded = true
+                        listener?.onEvent("loaded")
+                        listener?.onEvent("restart")
+                    } else if (seeking) {
+                        seeking = false
+                        listener?.onEvent("restart")
+                    }
                     p.videoFormat?.let { listener?.onVideo(it.width, it.height, it.frameRate.toDouble()) }
                 }
                 // Live EOF is consumed by Onda's reconnect controller.
-                if (playbackState == Player.STATE_ENDED && !request.live) {
+                if (playbackState == Player.STATE_ENDED && !activeLive) {
                     main.post { if (session === current) finish("eof") }
                 }
             }
         })
-        try {
-            current.play(OndaStream(request.url, request.live, request.headers),
-                if (request.live) 0L else request.startMs.toLong().coerceAtLeast(0))
-            applyControls(controls)
-            main.post(poll)
-        } catch (_: RuntimeException) {
-            close()
-            listener?.onUnplayable("Onda could not open media")
-        }
     }
 
     private val poll = object : Runnable {
@@ -143,72 +234,117 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
                 return
             }
             val pos = p.currentPosition.coerceAtLeast(0).toDouble()
-            val state = PlayerState(positionMs = pos, durationMs = p.duration.takeIf { it > 0 }?.toDouble(),
-                buffered = listOf(TimeRange(pos, maxOf(pos, p.bufferedPosition.toDouble()))),
-                paused = !p.playWhenReady, buffering = status.buffering || status.reconnecting,
-                idle = false, seeking = seeking, speed = p.playbackParameters.speed.toDouble(),
-                volume = controls.volume, muted = controls.muted)
+            val bufferedPos = p.bufferedPosition.coerceAtLeast(0).toDouble()
+            val state = PlayerState(
+                positionMs = pos,
+                durationMs = p.duration.takeIf { it > 0 && !activeLive }?.toDouble(),
+                buffered = listOf(TimeRange(pos, maxOf(pos, bufferedPos))),
+                paused = !p.playWhenReady,
+                buffering = status.buffering || status.reconnecting,
+                reconnecting = status.reconnecting,
+                idle = false,
+                seeking = seeking,
+                speed = p.playbackParameters.speed.toDouble(),
+                volume = controls.volume,
+                muted = controls.muted,
+            )
             if (state != last) listener?.onState(state.changesFrom(last))
             last = state
+            val runtime = Runtime.getRuntime()
             metrics = buildJsonObject {
                 put("engine", if (status.onEngine) "Onda Engine" else "Onda (Media3 fallback)")
+                put("live", activeLive)
+                put("reconnecting", status.reconnecting)
                 put("reconnects", status.reconnects)
                 put("standbySwitches", status.standbySwitches)
+                put("bufferedMs", (bufferedPos - pos).coerceAtLeast(0.0).toLong())
                 p.videoDecoderCounters?.let {
                     it.ensureUpdated()
                     put("renderedFrames", it.renderedOutputBufferCount)
                     put("droppedFrames", it.droppedBufferCount)
                 }
-                put("videoDecoder", decoder)
-                put("audioDecoder", audioDecoder)
-                p.videoFormat?.let {
-                    put("videoMime", it.sampleMimeType)
-                    put("videoCodecs", it.codecs)
-                    put("width", it.width)
-                    put("height", it.height)
-                    put("frameRate", it.frameRate)
+                decoder?.let { put("videoDecoder", it) }
+                audioDecoder?.let { put("audioDecoder", it) }
+                p.videoFormat?.let { f ->
+                    f.sampleMimeType?.let { put("videoMime", it) }
+                    f.codecs?.let { codecs ->
+                        put("videoCodecs", codecs)
+                        if (codecs.startsWith("dvhe") || codecs.startsWith("dvh1") ||
+                            codecs.startsWith("dav1") || codecs.startsWith("dva1")
+                        ) {
+                            put("dolbyVisionCodecs", codecs)
+                        }
+                    }
+                    put("width", f.width)
+                    put("height", f.height)
+                    put("frameRate", f.frameRate)
+                    if (f.bitrate > 0) put("videoBitrate", f.bitrate)
+                    f.colorInfo?.let { c ->
+                        if (c.colorTransfer != C.INDEX_UNSET) put("colorTransfer", c.colorTransfer)
+                        if (c.colorSpace != C.INDEX_UNSET) put("colorSpace", c.colorSpace)
+                    }
                 }
-                p.audioFormat?.let {
-                    put("audioMime", it.sampleMimeType)
-                    put("channels", it.channelCount)
-                    put("sampleRate", it.sampleRate)
+                p.audioFormat?.let { f ->
+                    f.sampleMimeType?.let { put("audioMime", it) }
+                    put("channels", f.channelCount)
+                    put("sampleRate", f.sampleRate)
+                    if (f.bitrate > 0) put("audioBitrate", f.bitrate)
                 }
+                put("javaHeap", runtime.totalMemory() - runtime.freeMemory())
+                put("nativeHeap", Debug.getNativeHeapAllocatedSize())
             }
             if (current === session) main.postDelayed(this, 250)
         }
     }
 
+    /** Numbers tracks 1..N per type so IDs match PlayerProtocol.pick's digit-only validation. */
     private fun reportTracks(tracks: Tracks) {
         var audio: String? = null
         var subtitle: String? = null
+        val nextAudio = mutableListOf<Pair<Tracks.Group, Int>>()
+        val nextSubtitle = mutableListOf<Pair<Tracks.Group, Int>>()
         val entries = mutableListOf<PlayerTrack>()
-        tracks.groups.forEachIndexed { group, g ->
-            if (g.type != C.TRACK_TYPE_AUDIO && g.type != C.TRACK_TYPE_TEXT) return@forEachIndexed
+        for (g in tracks.groups) {
+            if (g.type != C.TRACK_TYPE_AUDIO && g.type != C.TRACK_TYPE_TEXT) continue
             val sound = g.type == C.TRACK_TYPE_AUDIO
             for (index in 0 until g.length) {
                 val f = g.getTrackFormat(index)
-                val id = "$group-$index"
+                val list = if (sound) nextAudio else nextSubtitle
+                list.add(g to index)
+                val id = list.size.toString()
                 if (g.isTrackSelected(index)) {
                     if (sound) audio = id else subtitle = id
                 }
-                entries.add(PlayerTrack(id, if (sound) "audio" else "subtitle", f.label, f.language,
-                    f.codecs ?: f.sampleMimeType, default = f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
-                    forced = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0))
+                entries.add(
+                    PlayerTrack(
+                        id = id,
+                        type = if (sound) "audio" else "subtitle",
+                        title = f.label,
+                        language = f.language?.takeIf { it != C.LANGUAGE_UNDETERMINED },
+                        codec = f.codecs ?: f.sampleMimeType,
+                        default = f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
+                        forced = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
+                        hearingImpaired = f.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0,
+                        visualImpaired = f.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO != 0,
+                    )
+                )
             }
         }
+        audioEntries = nextAudio
+        subtitleEntries = nextSubtitle
         listener?.onTracks(entries)
         listener?.onState(PlayerState(audio = Pick(audio), subtitle = Pick(subtitle)))
     }
 
     private fun select(type: Int, pick: Pick) {
         val p = session?.player ?: return
-        val builder = p.trackSelectionParameters.buildUpon().clearOverridesOfType(type)
+        val builder = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(type)
             .setTrackTypeDisabled(type, pick.id == null)
-        pick.id?.let { id ->
-            val g = p.currentTracks.groups.getOrNull(id.substringBefore('-').toIntOrNull() ?: return) ?: return
-            val i = id.substringAfter('-').toIntOrNull() ?: return
-            if (g.type != type || i !in 0 until g.length) return
-            builder.addOverride(TrackSelectionOverride(g.mediaTrackGroup, i))
+        pick.id?.toIntOrNull()?.let { oneBased ->
+            val list = if (type == C.TRACK_TYPE_AUDIO) audioEntries else subtitleEntries
+            val (group, index) = list.getOrNull(oneBased - 1) ?: return
+            builder.addOverride(TrackSelectionOverride(group.mediaTrackGroup, index))
         }
         p.trackSelectionParameters = builder.build()
     }
@@ -229,6 +365,15 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
 
     override fun seek(positionMs: Double, snapMs: Double) = dispatch {
         val p = session?.player ?: return@dispatch
+        if (activeLive && positionMs <= 0.0) {
+            seeking = true
+            p.seekToDefaultPosition()
+            if (p.playbackState == Player.STATE_READY) {
+                seeking = false
+                listener?.onEvent("restart")
+            }
+            return@dispatch
+        }
         val tolerance = (snapMs * 1000).toLong().coerceAtLeast(0)
         p.setSeekParameters(SeekParameters(tolerance, tolerance))
         seeking = true
@@ -259,7 +404,12 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
 
     override fun stats() = metrics
     override fun property(name: String): String? = null
-    override fun setSettings(settings: PlayerSettings) = Unit
+
+    override fun setSettings(settings: PlayerSettings) = dispatch {
+        standbyReconnect = settings.ondaStandbyReconnect
+        readAheadSeconds = settings.ondaReadAheadSeconds.coerceIn(2, 60)
+    }
+
     override fun setDolbyVision(on: Boolean) = Unit
     override fun setSound(sound: Sound) = Unit
 
@@ -271,6 +421,10 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
         old?.release()
         loaded = false
         seeking = false
+        activeLive = false
+        activeHeaders = emptyMap()
+        audioEntries = emptyList()
+        subtitleEntries = emptyList()
         decoder = null
         audioDecoder = null
         last = PlayerState()
@@ -280,7 +434,7 @@ internal class OndaEngineAdapter(private val context: Context) : Engine {
     private fun finish(reason: String, error: String? = null) {
         if (session == null) return
         close()
-        listener?.onState(PlayerState(idle = true, buffering = false))
+        listener?.onState(PlayerState(idle = true, buffering = false, reconnecting = false))
         listener?.onEnded(reason, error, null)
     }
 

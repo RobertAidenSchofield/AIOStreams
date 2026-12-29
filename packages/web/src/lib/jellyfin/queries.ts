@@ -19,6 +19,13 @@ import type {
   BaseItemDtoQueryResult,
   SearchHintResult,
 } from './types';
+import {
+  hasNativeIptv,
+  isLocalIptvId,
+  isLocalOnlySession,
+  nativeItem,
+  useNativeGuideInfo,
+} from '@/lib/iptv/native';
 
 export const PAGE = 60;
 /** Within most catalogs' own page, so the first answer waits on one upstream page. */
@@ -52,11 +59,14 @@ function shownLibraries(
 
 function useViewsOptions() {
   const { client, user } = useSession();
+  const localOnly = isLocalOnlySession(client.base);
   return queryOptions({
     queryKey: [...useKey(), 'views'],
     meta: { cache: 'home' },
     queryFn: () =>
-      client.get<BaseItemDtoQueryResult>('/UserViews', { userId: user.Id }),
+      localOnly
+        ? Promise.resolve<BaseItemDtoQueryResult>({ Items: [] })
+        : client.get<BaseItemDtoQueryResult>('/UserViews', { userId: user.Id }),
     staleTime: 5 * 60_000,
   });
 }
@@ -68,9 +78,54 @@ export function useViews() {
 const liveTvView = (result: BaseItemDtoQueryResult) =>
   result.Items?.find((v) => v.CollectionType === 'livetv') ?? null;
 
-/** The server's Live TV, which only servers with channels list. */
+/** The server's Live TV, merged with native Android device IPTV when available. */
 export function useLiveTvView() {
-  return useQuery({ ...useViewsOptions(), select: liveTvView });
+  const server = useQuery({ ...useViewsOptions(), select: liveTvView });
+  const native = useNativeGuideInfo();
+  const data = React.useMemo(() => {
+    const srv = server.data ?? null;
+    const nat = native.data;
+    if (!hasNativeIptv() || !nat || nat.totalChannels <= 0) return srv;
+    if (!srv) {
+      return {
+        Id: 'local-iptv-view',
+        Name: 'Live TV',
+        CollectionType: 'livetv',
+        aiostreams: {
+          guide: nat.hasGuide,
+          groups: true,
+          localIptv: true,
+        },
+      } as BaseItemDto;
+    }
+    const srvExt = (
+      srv as { aiostreams?: { guide?: boolean; groups?: boolean } }
+    ).aiostreams;
+    return {
+      ...srv,
+      aiostreams: {
+        ...srvExt,
+        guide: srvExt?.guide === true || nat.hasGuide,
+        groups: true,
+        localIptv: true,
+      },
+    } as BaseItemDto;
+  }, [server.data, native.data]);
+
+  return {
+    ...server,
+    data,
+    isLoading:
+      (server.isLoading || (hasNativeIptv() && native.isLoading)) && !data,
+    isFetching: server.isFetching || native.isFetching,
+    refetch: async () => {
+      await Promise.all([
+        server.refetch(),
+        hasNativeIptv() ? native.refetch() : Promise.resolve(),
+      ]);
+      return server;
+    },
+  };
 }
 
 /** What a library holds by its type; one without a type holds both. */
@@ -430,6 +485,7 @@ export async function requestItem(
   itemId: string,
   signal?: AbortSignal
 ): Promise<BaseItemDto> {
+  if (isLocalIptvId(itemId)) return nativeItem(itemId);
   const { Items } = await client.get<BaseItemDtoQueryResult>(
     '/Items',
     { userId, Ids: itemId, Fields: DETAIL_FIELDS },

@@ -70,6 +70,8 @@ import {
   ProgrammeDetails,
 } from './_components/channel-details';
 import { Guide, GuidePlaceholder, programmeAt } from './_components/guide';
+import { NativeSourcesPanel } from './_components/native-sources';
+import { hasNativeIptv } from '@/lib/iptv/native';
 
 const SportsHub = React.lazy(() => import('./_components/sports-hub'));
 const WIDE = '(min-width: 1024px)';
@@ -96,6 +98,13 @@ function IptvSetup({ refresh, busy }: { refresh: () => void; busy: boolean }) {
   const { client } = useSession();
   const info = useServerInfo();
   const url = configureUrl(client.base, info);
+  if (hasNativeIptv()) {
+    return (
+      <div className={PAGE} data-ui="live-sources">
+        <NativeSourcesPanel onSynced={refresh} />
+      </div>
+    );
+  }
   return (
     <PageMessage>
       <section
@@ -128,6 +137,7 @@ export function LiveTvPage({
   view?: string;
 }) {
   const [hub, setHub] = React.useState<'scores' | 'choose' | null>(null);
+  const [sourcesOpen, setSourcesOpen] = React.useState(false);
   const view = useLiveTvView();
   const { groups, isLoading: groupsLoading } = useChannelGroups();
   const wanted = requested ?? lastGroup();
@@ -366,6 +376,19 @@ export function LiveTvPage({
       <IptvSetup busy={view.isFetching} refresh={() => void view.refetch()} />
     );
 
+  if (sourcesOpen && hasNativeIptv())
+    return (
+      <div className={PAGE} data-ui="live-sources">
+        <NativeSourcesPanel
+          onBack={() => {
+            setSourcesOpen(false);
+            requestAnimationFrame(focusChannels);
+          }}
+          onSynced={() => void view.refetch()}
+        />
+      </div>
+    );
+
   if (hub)
     return (
       <div className={PAGE} data-ui="live-sports">
@@ -501,6 +524,11 @@ export function LiveTvPage({
             onClick={() => setHub('scores')}
           >{t`Match scores`}</BarButton>
           <BarButton onClick={() => setHub('choose')}>{t`Multiview`}</BarButton>
+          {hasNativeIptv() && (
+            <BarButton
+              onClick={() => setSourcesOpen(true)}
+            >{t`IPTV sources`}</BarButton>
+          )}
         </>
       }
     />

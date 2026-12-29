@@ -75,12 +75,15 @@ export type PlayerFeature =
   | 'skips'
   | 'controlsShown'
   | 'otherEngine'
+  | 'nativeIptv'
+  | 'nativeMultiview'
   | 'pipControls'
   | 'launch';
 
 export type PlayerOption =
   | 'engine-choice'
   | 'onda-engine'
+  | 'onda-live-options'
   | 'mpv-folder'
   | 'mpv-config'
   | 'video-output'

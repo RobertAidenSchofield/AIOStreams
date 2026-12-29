@@ -281,6 +281,9 @@ export const PARTY_REACTIONS = ['👍', '😂', '😮', '😢', '❤️', '🔥'
 export const CACHE_SIZES = ['auto', '128', '256', '512', '1000'] as const;
 export type CacheSize = (typeof CACHE_SIZES)[number];
 
+export const ONDA_READ_AHEADS = [4, 8, 15, 30] as const;
+export type OndaReadAhead = (typeof ONDA_READ_AHEADS)[number];
+
 export const P2P_UPLOADS = [
   0, 250_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000, -1,
 ] as const;
@@ -728,6 +731,15 @@ export const settings = {
       'aiostreams-web-player-cache-size',
       'auto',
       CACHE_SIZES
+    ),
+    ondaStandbyReconnect: device<boolean>(
+      'aiostreams-web-onda-standby-reconnect',
+      true
+    ),
+    ondaReadAheadSeconds: device<OndaReadAhead>(
+      'aiostreams-web-onda-read-ahead',
+      8,
+      ONDA_READ_AHEADS
     ),
     quality: device<number>('aiostreams-web-player-quality', 0, QUALITIES),
     back: device<PlayerBack>(

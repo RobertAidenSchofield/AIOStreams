@@ -47,6 +47,7 @@ export type ShellMessage =
       buffered?: TimeRange[];
       paused?: boolean;
       buffering?: boolean;
+      reconnecting?: boolean;
       seeking?: boolean;
       idle?: boolean;
       volume?: number;
@@ -167,6 +168,9 @@ export type ShellMessage =
       ac3Encoder?: boolean;
       /** Whether the graphics card can upscale video itself. */
       superResolution?: boolean;
+      onda?: boolean;
+      nativeIptv?: boolean;
+      multiviewMaxTiles?: number;
     }
   | {
       type: 'video-output';
@@ -239,6 +243,33 @@ export type ShellMessage =
       status: number | null;
       size: number | null;
       error: string | null;
+    }
+  | {
+      type: 'iptv-response';
+      requestId?: string;
+      ok: boolean;
+      data?: unknown;
+      uri?: string;
+      error?: string;
+    }
+  | {
+      type: 'multiview-state';
+      active: boolean;
+      maxTiles: number;
+      onda: boolean;
+      tiles: {
+        id: string;
+        audible: boolean;
+        engine: string;
+        buffering: boolean;
+        reconnecting: boolean;
+        reconnects: number;
+        standbySwitches: number;
+        failure?: string;
+        width?: number;
+        height?: number;
+        frameRate?: number;
+      }[];
     };
 
 /** A press on the system's media controls; positions and offsets are milliseconds. */

@@ -3,7 +3,11 @@ plugins {
 }
 
 // Use this build's Android plugin and version catalog without editing the private checkout.
-val engineRoot = rootProject.file(providers.gradleProperty("ondaRoot").get()).resolve("android/engine")
+val ondaRootPath = providers.gradleProperty("ondaRoot")
+    .orElse(providers.environmentVariable("ONDA_ROOT"))
+    .get()
+    .trim()
+val engineRoot = rootProject.file(ondaRootPath).resolve("android/engine")
 android {
     namespace = "com.robertschofield.onda.engine"
     defaultConfig {

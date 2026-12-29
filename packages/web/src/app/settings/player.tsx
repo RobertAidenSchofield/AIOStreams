@@ -46,7 +46,9 @@ import {
   SEEK_STEPS,
   VOLUME_STEPS,
   CACHE_SIZES,
+  ONDA_READ_AHEADS,
   type CacheSize,
+  type OndaReadAhead,
   type PlayerBack,
   type PlayerEngine,
   type PipWindow,
@@ -129,7 +131,7 @@ const pipHelp = (window: PipWindow) =>
 
 const engineOptions = (onda: boolean): { value: PlayerEngine; label: string }[] => [
   { value: 'auto', label: t`Automatic` },
-  ...(onda ? [{ value: 'onda' as const, label: 'Onda Engine' }] : []),
+  ...(onda ? [{ value: 'onda' as const, label: t`Onda Engine` }] : []),
   { value: 'exoplayer', label: 'ExoPlayer' },
   { value: 'mpv', label: 'mpv' },
 ];
@@ -175,6 +177,12 @@ function PlayerCard() {
   const { player, setPlayer, canLaunch } = usePlayerChoice();
   const [link, setLink] = useSetting(settings.player.link);
   const [engine, setEngine] = useSetting(settings.player.engine);
+  const [ondaStandby, setOndaStandby] = useSetting(
+    settings.player.ondaStandbyReconnect
+  );
+  const [ondaReadAhead, setOndaReadAhead] = useSetting(
+    settings.player.ondaReadAheadSeconds
+  );
   const browserEngine = engine === 'browser' ? engine : 'webgpu';
   const [cacheSize, setCacheSize] = useSetting(settings.player.cacheSize);
   const [back, setBack] = useSetting(settings.player.back);
@@ -288,7 +296,7 @@ function PlayerCard() {
         />
       )}
       {host.name === 'android-app' && (
-        <SettingsRow label="Onda Engine" help={
+        <SettingsRow label={t`Onda Engine`} help={
           !options.includes('onda-engine') ? t`The native engine did not load. Check that you installed the Onda APK for this device.`
           : !own ? t`Choose the built-in player above to use Onda.`
           : t`Automatic tries Onda first. Choose Onda Engine below to select it directly.`
@@ -305,6 +313,38 @@ function PlayerCard() {
           onValueChange={(v) => setEngine(v as PlayerEngine)}
         />
       )}
+      {options.includes('onda-live-options') &&
+        own &&
+        (engine === 'auto' || engine === 'onda') && (
+          <>
+            <Switch
+              side="right"
+              label={t`Onda standby live reconnect`}
+              help={t`Keeps a standby connection ready on live IPTV streams to recover quickly when a feed drops.`}
+              value={ondaStandby}
+              onValueChange={setOndaStandby}
+            />
+            <Select
+              label={t`Onda live read-ahead buffer`}
+              help={t`How many seconds Onda Engine buffers ahead. Lower values reduce channel zap latency; higher values absorb unstable IPTV connections.`}
+              options={ONDA_READ_AHEADS.map((s) => ({
+                value: String(s),
+                label:
+                  s === 4
+                    ? t`4 s (Low latency)`
+                    : s === 8
+                      ? t`8 s (Balanced)`
+                      : s === 15
+                        ? t`15 s (Smooth)`
+                        : t`30 s (Heavy buffer)`,
+              }))}
+              value={String(ondaReadAhead)}
+              onValueChange={(v) =>
+                setOndaReadAhead(Number(v) as OndaReadAhead)
+              }
+            />
+          </>
+        )}
       {mayConvert(user) && own && (
         <Select
           label={t`Quality`}

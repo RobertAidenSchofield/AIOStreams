@@ -1,0 +1,406 @@
+package io.github.viren070.aiostreams.iptv
+
+import android.app.ActivityManager
+import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import io.github.viren070.aiostreams.OndaProvider
+import io.github.viren070.aiostreams.logs.AppLog
+import java.util.concurrent.Executors
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+
+internal data class TileStatus(
+    val engine: String,
+    val buffering: Boolean,
+    val reconnecting: Boolean,
+    val reconnects: Int,
+    val standbySwitches: Int,
+    val failure: String?,
+    val width: Int,
+    val height: Int,
+    val frameRate: Float,
+)
+
+internal interface MultiviewTileSession {
+    val view: View
+    fun play(url: String, headers: Map<String, String>)
+    fun setAudible(audible: Boolean)
+    fun status(): TileStatus
+    fun backgrounded()
+    fun resumed()
+    fun release()
+}
+
+/** Fallback Media3 ExoPlayer tile used when built without Onda Engine. */
+@OptIn(UnstableApi::class)
+internal class ExoMultiviewTileSession(private val context: Context) : MultiviewTileSession {
+    private val playerView = PlayerView(context).apply {
+        useController = false
+        isFocusable = false
+        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        setShutterBackgroundColor(Color.BLACK)
+    }
+    private var player: ExoPlayer? = null
+    private var audible = false
+    private var failure: String? = null
+
+    override val view: View get() = playerView
+
+    override fun play(url: String, headers: Map<String, String>) {
+        releasePlayer()
+        failure = null
+        val http = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(15_000)
+            .setDefaultRequestProperties(headers)
+        val p = ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
+            .build()
+        p.volume = if (audible) 1f else 0f
+        p.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                failure = error.errorCodeName
+            }
+        })
+        p.setMediaItem(MediaItem.fromUri(url))
+        p.playWhenReady = true
+        p.prepare()
+        playerView.player = p
+        player = p
+    }
+
+    override fun setAudible(audible: Boolean) {
+        this.audible = audible
+        player?.volume = if (audible) 1f else 0f
+    }
+
+    override fun status(): TileStatus {
+        val p = player
+        val vf = p?.videoFormat
+        return TileStatus(
+            engine = "ExoPlayer",
+            buffering = p?.playbackState == Player.STATE_BUFFERING,
+            reconnecting = false,
+            reconnects = 0,
+            standbySwitches = 0,
+            failure = failure,
+            width = vf?.width?.coerceAtLeast(0) ?: 0,
+            height = vf?.height?.coerceAtLeast(0) ?: 0,
+            frameRate = vf?.frameRate?.takeIf { it > 0 } ?: 0f,
+        )
+    }
+
+    override fun backgrounded() {
+        player?.playWhenReady = false
+    }
+
+    override fun resumed() {
+        player?.playWhenReady = true
+    }
+
+    private fun releasePlayer() {
+        playerView.player = null
+        player?.release()
+        player = null
+    }
+
+    override fun release() = releasePlayer()
+}
+
+/**
+ * Native multi-stream video stage rendered beneath AIOStreams' transparent web overlay.
+ *
+ * Runs up to 4 concurrent Onda Engine sessions (2 on 32-bit/low-RAM devices) with
+ * per-tile HTTP headers, instant audio switching, per-tile retry, and live recovery telemetry.
+ */
+class NativeMultiview(
+    private val context: Context,
+    private val resolveLocal: (itemId: String) -> IptvPlaybackTarget?,
+    private val send: (JsonObject) -> Unit,
+    private val onActiveChanged: (Boolean) -> Unit,
+) {
+    private data class TileSpec(
+        val id: String,
+        val itemId: String?,
+        val url: String?,
+        val headers: Map<String, String>,
+        var audible: Boolean,
+    )
+
+    private data class ActiveTile(
+        val spec: TileSpec,
+        val session: MultiviewTileSession,
+        var resolvedUrl: String? = null,
+        var resolvedHeaders: Map<String, String> = emptyMap(),
+        var resolveError: String? = null,
+    )
+
+    val stage: FrameLayout = FrameLayout(context).apply {
+        setBackgroundColor(Color.BLACK)
+        visibility = View.GONE
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val resolver = Executors.newSingleThreadExecutor { Thread(it, "multiview-resolve") }
+    private val tiles = mutableListOf<ActiveTile>()
+    private var epoch = 0
+    private var active = false
+    private var readAheadSeconds = 6
+    private var standbyReconnect = false
+
+    val isActive: Boolean get() = active
+
+    fun maxTiles(): Int {
+        val lowRam = context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
+        return if (!Process.is64Bit() || lowRam) 2 else 4
+    }
+
+    fun handle(type: String, message: JsonObject): Boolean {
+        if (!type.startsWith("multiview-")) return false
+        when (type) {
+            "multiview-open", "multiview-update" -> main.post { open(message) }
+            "multiview-audio" -> main.post { setAudio(message.str("id")) }
+            "multiview-retry" -> main.post { message.str("id")?.let(::retryTile) }
+            "multiview-close" -> main.post { close() }
+            "multiview-caps" -> main.post { emitState() }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun open(message: JsonObject) {
+        val rawTiles = (message["tiles"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = obj.str("id") ?: return@mapNotNull null
+            val headers = linkedMapOf<String, String>()
+            (obj["headers"] as? JsonObject)?.forEach { (k, v) ->
+                val text = (v as? JsonPrimitive)?.contentOrNull
+                if (k.isNotBlank() && !text.isNullOrBlank()) headers[k] = text
+            }
+            TileSpec(
+                id = id,
+                itemId = obj.str("itemId"),
+                url = obj.str("url"),
+                headers = headers,
+                audible = obj.bool("audible") == true,
+            )
+        }.take(maxTiles())
+
+        if (rawTiles.isEmpty()) {
+            close()
+            return
+        }
+
+        readAheadSeconds = (message.int("readAheadSeconds") ?: if (rawTiles.size > 1) 6 else 10).coerceIn(2, 30)
+        standbyReconnect = message.bool("standbyReconnect") == true
+
+        releaseSessions()
+        val token = ++epoch
+        active = true
+        stage.visibility = View.VISIBLE
+        onActiveChanged(true)
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+        }
+        stage.addView(container, MATCH_PARENT, MATCH_PARENT)
+
+        val landscape = context.resources.configuration.screenWidthDp >= context.resources.configuration.screenHeightDp
+        val rows = when {
+            rawTiles.size <= 1 -> listOf(rawTiles)
+            rawTiles.size == 2 && landscape -> listOf(rawTiles)
+            rawTiles.size == 2 -> listOf(listOf(rawTiles[0]), listOf(rawTiles[1]))
+            else -> rawTiles.chunked(2)
+        }
+
+        for (rowSpecs in rows) {
+            val strip = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            container.addView(strip, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            for (spec in rowSpecs) {
+                val session = createTileSession()
+                session.setAudible(spec.audible)
+                val slot = FrameLayout(context).apply {
+                    setBackgroundColor(Color.BLACK)
+                    addView(session.view, MATCH_PARENT, MATCH_PARENT)
+                }
+                strip.addView(slot, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+                val tile = ActiveTile(spec, session)
+                tiles.add(tile)
+                startTile(tile, token)
+            }
+            // Keep 3-tile layout aligned cleanly to a 2x2 grid (matching CSS grid-cols-2).
+            if (rawTiles.size > 2 && rowSpecs.size == 1) {
+                strip.addView(View(context).apply { setBackgroundColor(Color.BLACK) }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            }
+        }
+
+        main.post(poll)
+    }
+
+    private fun createTileSession(): MultiviewTileSession =
+        OndaProvider.createMultiviewTile(context, readAheadSeconds, standbyReconnect)
+            ?: ExoMultiviewTileSession(context)
+
+    private fun startTile(tile: ActiveTile, token: Int) {
+        tile.resolveError = null
+        val directUrl = tile.spec.url?.takeIf(::isAllowedStreamUrl)
+        if (directUrl != null) {
+            tile.resolvedUrl = directUrl
+            tile.resolvedHeaders = tile.spec.headers
+            runCatching { tile.session.play(directUrl, tile.spec.headers) }
+                .onFailure { tile.resolveError = it.message ?: "Playback failed" }
+            return
+        }
+        val localId = tile.spec.itemId
+        if (localId == null) {
+            tile.resolveError = "Missing stream URL"
+            return
+        }
+        resolver.execute {
+            val resolved = runCatching { resolveLocal(localId) }
+            main.post {
+                if (token != epoch || !active) return@post
+                resolved.fold(
+                    onSuccess = { target ->
+                        if (target == null) {
+                            tile.resolveError = "Channel unavailable"
+                        } else {
+                            val mergedHeaders = target.headers + tile.spec.headers
+                            tile.resolvedUrl = target.url
+                            tile.resolvedHeaders = mergedHeaders
+                            runCatching { tile.session.play(target.url, mergedHeaders) }
+                                .onFailure { tile.resolveError = it.message ?: "Playback failed" }
+                        }
+                    },
+                    onFailure = { err ->
+                        AppLog.w(TAG, "multiview resolve failed for ${tile.spec.id}: ${err.message}")
+                        tile.resolveError = err.message ?: "Channel unavailable"
+                    },
+                )
+            }
+        }
+    }
+
+    private fun setAudio(audibleId: String?) {
+        for (tile in tiles) {
+            val audible = audibleId != null && tile.spec.id == audibleId
+            tile.spec.audible = audible
+            tile.session.setAudible(audible)
+        }
+        emitState()
+    }
+
+    private fun retryTile(id: String) {
+        val tile = tiles.find { it.spec.id == id } ?: return
+        val token = epoch
+        startTile(tile, token)
+        emitState()
+    }
+
+    fun backgrounded() {
+        if (!active) return
+        tiles.forEach { it.session.backgrounded() }
+    }
+
+    fun resumed() {
+        if (!active) return
+        tiles.forEach { it.session.resumed() }
+    }
+
+    fun close() {
+        val wasActive = active
+        releaseSessions()
+        stage.visibility = View.GONE
+        active = false
+        if (wasActive) {
+            onActiveChanged(false)
+            emitState()
+        }
+    }
+
+    private fun releaseSessions() {
+        epoch++
+        main.removeCallbacks(poll)
+        tiles.forEach { runCatching { it.session.release() } }
+        tiles.clear()
+        stage.removeAllViews()
+    }
+
+    fun release() {
+        releaseSessions()
+        resolver.shutdown()
+    }
+
+    private val poll = object : Runnable {
+        override fun run() {
+            if (!active) return
+            emitState()
+            main.postDelayed(this, 500L)
+        }
+    }
+
+    private fun emitState() {
+        send(buildJsonObject {
+            put("type", "multiview-state")
+            put("active", active)
+            put("maxTiles", maxTiles())
+            put("onda", OndaProvider.factory != null)
+            put("tiles", buildJsonArray {
+                for (tile in tiles) {
+                    val s = tile.session.status()
+                    add(buildJsonObject {
+                        put("id", tile.spec.id)
+                        put("audible", tile.spec.audible)
+                        put("engine", s.engine)
+                        put("buffering", s.buffering)
+                        put("reconnecting", s.reconnecting)
+                        put("reconnects", s.reconnects)
+                        put("standbySwitches", s.standbySwitches)
+                        (tile.resolveError ?: s.failure)?.let { put("failure", it) }
+                        if (s.width > 0 && s.height > 0) {
+                            put("width", s.width)
+                            put("height", s.height)
+                        }
+                        if (s.frameRate > 0f) put("frameRate", s.frameRate)
+                    })
+                }
+            })
+        })
+    }
+
+    private fun JsonObject.str(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
+    private fun JsonObject.int(name: String) = (this[name] as? JsonPrimitive)?.intOrNull
+    private fun JsonObject.bool(name: String) = (this[name] as? JsonPrimitive)?.booleanOrNull
+
+    companion object {
+        private const val TAG = "multiview"
+    }
+}

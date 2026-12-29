@@ -20,6 +20,7 @@ import type {
 } from './types';
 import { useKey } from './queries';
 import { useServerInfo } from './server-info';
+import { isLocalIptvId, nativePlaybackInfo } from '@/lib/iptv/native';
 
 /** The quality cap, where the user may have the server convert. */
 export function useMaxBitrate(): number | undefined {
@@ -67,6 +68,10 @@ export async function requestPlaybackInfo(
     addonSubtitles?: boolean;
   } = {}
 ): Promise<PlaybackInfoResponse> {
+  if (isLocalIptvId(itemId)) {
+    const info = await nativePlaybackInfo(itemId);
+    return { ...info, MediaSources: info.MediaSources?.map(withOwnId) };
+  }
   const support = opts.support ?? playerSupport();
   const listed =
     !opts.sourceId && !opts.full && opts.purpose !== 'download'

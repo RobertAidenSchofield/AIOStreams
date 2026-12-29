@@ -106,6 +106,10 @@ data class PlayerSettings(
     /** Megabytes of the stream to hold, 0 to size it from the device's memory. */
     val cacheMb: Int = 0,
     val gpuSubtitles: Boolean = true,
+    /** Onda Engine keeps a warm standby connection ready for instant live failover. */
+    val ondaStandbyReconnect: Boolean = true,
+    /** Onda Engine read-ahead buffer in seconds for live & VOD playback. */
+    val ondaReadAheadSeconds: Int = 8,
 )
 
 data class TimeRange(val startMs: Double, val endMs: Double)
@@ -116,6 +120,7 @@ data class PlayerState(
     val buffered: List<TimeRange>? = null,
     val paused: Boolean? = null,
     val buffering: Boolean? = null,
+    val reconnecting: Boolean? = null,
     val seeking: Boolean? = null,
     val idle: Boolean? = null,
     val volume: Double? = null,
@@ -129,7 +134,8 @@ data class PlayerState(
     /** `next` over this, as a later report wins. */
     fun then(next: PlayerState) = PlayerState(
         next.positionMs ?: positionMs, next.durationMs ?: durationMs, next.buffered ?: buffered,
-        next.paused ?: paused, next.buffering ?: buffering, next.seeking ?: seeking, next.idle ?: idle,
+        next.paused ?: paused, next.buffering ?: buffering, next.reconnecting ?: reconnecting,
+        next.seeking ?: seeking, next.idle ?: idle,
         next.volume ?: volume, next.maxVolume ?: maxVolume, next.muted ?: muted, next.speed ?: speed,
         next.audio ?: audio, next.subtitle ?: subtitle, next.passthrough ?: passthrough,
     )
@@ -137,9 +143,10 @@ data class PlayerState(
     fun changesFrom(previous: PlayerState) = PlayerState(
         positionMs = positionMs.takeIf { it != previous.positionMs },
         durationMs = durationMs.takeIf { it != previous.durationMs },
-        buffered =buffered.takeIf { it != previous.buffered },
+        buffered = buffered.takeIf { it != previous.buffered },
         paused = paused.takeIf { it != previous.paused },
         buffering = buffering.takeIf { it != previous.buffering },
+        reconnecting = reconnecting.takeIf { it != previous.reconnecting },
         seeking = seeking.takeIf { it != previous.seeking },
         idle = idle.takeIf { it != previous.idle },
         volume = volume.takeIf { it != previous.volume },
@@ -187,10 +194,11 @@ object PlayerProtocol {
         fun list(vararg names: String?) = JsonArray(names.filterNotNull().map { JsonPrimitive(it) })
         put("features", list(
             "audio", "chapters", "stats", "headers", "upscaling", "anyFormat", "miniPlayer", "skips",
-            "controlsShown", "otherEngine", "pictureInPicture".takeIf { pip },
+            "controlsShown", "otherEngine", "nativeIptv", "nativeMultiview", "pictureInPicture".takeIf { pip },
         ))
         put("options", list(
             "onda-engine".takeIf { onda },
+            "onda-live-options".takeIf { onda },
             "engine-choice", "mpv-config", "background-play", "cache-size", "hardware-decoding", "dolby-vision",
             "gpu-subtitles", "audio-channels", "passthrough", "passthrough-auto", "dialogue-boost", "night-mode",
             "audio-delay", "hdr-subtitle-brightness", "frame-rate".takeIf { tv }, "tunneling".takeIf { tv },
@@ -272,6 +280,8 @@ object PlayerProtocol {
         audioDelayMs = message.number("audioDelayMs") ?: 0.0,
         cacheMb = message.number("cacheMb")?.toInt() ?: 0,
         gpuSubtitles = message.flag("gpuSubtitles") != false,
+        ondaStandbyReconnect = message.flag("ondaStandbyReconnect") != false,
+        ondaReadAheadSeconds = (message.number("ondaReadAheadSeconds")?.toInt() ?: 8).coerceIn(2, 60),
     )
 
     fun state(state: PlayerState) = buildJsonObject {
@@ -288,6 +298,7 @@ object PlayerProtocol {
         }
         state.paused?.let { put("paused", it) }
         state.buffering?.let { put("buffering", it) }
+        state.reconnecting?.let { put("reconnecting", it) }
         state.seeking?.let { put("seeking", it) }
         state.idle?.let { put("idle", it) }
         state.volume?.let { put("volume", it) }

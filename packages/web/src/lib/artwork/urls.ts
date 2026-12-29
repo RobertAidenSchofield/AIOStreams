@@ -114,7 +114,11 @@ export function posterUrl(
       image(client, item.SeriesId, 'Primary', item.SeriesPrimaryImageTag, size)
     );
   }
-  return image(client, item.Id, 'Primary', item.ImageTags?.Primary, size);
+  const direct = (item as { aiostreams?: { logo?: unknown } }).aiostreams?.logo;
+  return (
+    image(client, item.Id, 'Primary', item.ImageTags?.Primary, size) ??
+    (typeof direct === 'string' && /^https?:\/\//i.test(direct) ? direct : null)
+  );
 }
 
 /** A card's images, best first: a landscape card takes the landscape art made for it before the poster. */

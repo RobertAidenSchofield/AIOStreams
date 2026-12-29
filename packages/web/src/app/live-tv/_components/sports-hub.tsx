@@ -1,5 +1,5 @@
 import React from 'react';
-import { t } from '@lingui/core/macro';
+import { ph, t } from '@lingui/core/macro';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
 import {
   sportsLeagues,
@@ -16,18 +16,29 @@ import { closePlayback } from '@/lib/playback/session';
 import { clockTime } from '@/lib/format';
 import { BarButton } from '@/components/filter-bar';
 import { ALL, useChannelPages } from '@/features/live-tv/live-tv';
+import {
+  closeNativeMultiview,
+  hasNativeIptv,
+  hasNativeMultiview,
+  isLocalOnlySession,
+  nativeMatchChannels,
+  nativeScores,
+  useNativeMultiviewState,
+} from '@/lib/iptv/native';
 import { Multiview } from './multiview';
 import { localDay } from './guide-time';
 
 type Mode = 'scores' | 'choose' | 'watch';
 type Picks = {
   selected: BaseItemDto[];
+  maxTiles: number;
   toggle: (channel: BaseItemDto) => void;
   play: (channel: BaseItemDto) => void;
 };
 function Actions({
   channel,
   selected,
+  maxTiles,
   toggle,
   play,
 }: Picks & { channel: BaseItemDto }) {
@@ -37,7 +48,7 @@ function Actions({
       <BarButton onClick={() => play(channel)}>{t`Watch live`}</BarButton>
       <BarButton
         aria-pressed={picked}
-        disabled={!picked && selected.length >= 4}
+        disabled={!picked && selected.length >= maxTiles}
         onClick={() => toggle(channel)}
       >
         {picked ? t`Remove` : t`+ Multiview`}
@@ -48,8 +59,28 @@ function Actions({
 
 function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
   const { client, user } = useSession();
+  const localOnly = isLocalOnlySession(client.base);
   const shown = usePageShown();
   const [scan, setScan] = React.useState(true);
+  const nativeQuery = useQuery({
+    queryKey: [
+      'native-iptv',
+      'match-channels',
+      game.id,
+      game.start,
+      game.home.name,
+      game.away.name,
+    ],
+    enabled: shown && hasNativeIptv(),
+    staleTime: 60_000,
+    queryFn: () => {
+      const home =
+        (game.home as { aliases?: string[] }).aliases ?? [game.home.name];
+      const away =
+        (game.away as { aliases?: string[] }).aliases ?? [game.away.name];
+      return nativeMatchChannels([home, away], game.start);
+    },
+  });
   const result = useInfiniteQuery({
     queryKey: [
       ...useKey(),
@@ -60,7 +91,7 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
       game.away.name,
     ],
     initialPageParam: 0,
-    enabled: shown,
+    enabled: shown && !localOnly,
     staleTime: 60000,
     retry: 1,
     queryFn: async ({ pageParam, signal }) => {
@@ -78,7 +109,10 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
       const channels = (page.Items ?? []).filter((c) => c.Id);
       const items: BaseItemDto[] = [];
       for (let offset = 0; channels.length;) {
-        if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+        if (signal.aborted) {
+          // eslint-disable-next-line lingui/no-unlocalized-strings -- DOMException name
+          throw new DOMException('Cancelled', 'AbortError');
+        }
         const guide = await client.post<BaseItemDtoQueryResult>(
           '/LiveTv/Programs',
           {
@@ -115,9 +149,25 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
   });
   const { data, hasNextPage, isFetching, isError, fetchNextPage } = result;
   const last = data?.pages.at(-1);
-  const rows = (data?.pages.flatMap((p) => p.matches) ?? []).sort(
+  const combined = new Map<
+    string,
+    {
+      id: string;
+      rank: number;
+      distance: number;
+      channel: BaseItemDto;
+      programme?: BaseItemDto;
+    }
+  >();
+  for (const row of nativeQuery.data ?? []) combined.set(row.id, row);
+  for (const row of data?.pages.flatMap((p) => p.matches) ?? []) {
+    if (!combined.has(row.id)) combined.set(row.id, row);
+  }
+  const rows = [...combined.values()].sort(
     (a, b) => a.rank - b.rank || a.distance - b.distance
   );
+  const searching = isFetching || nativeQuery.isFetching;
+  const failed = localOnly ? nativeQuery.isError : isError && !rows.length;
   React.useEffect(() => {
     if (!shown || !scan || isFetching || isError || !hasNextPage) return;
     const timer = setTimeout(() => void fetchNextPage(), 250);
@@ -134,26 +184,36 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
   return (
     <div className="space-y-3 rounded-b-xl bg-white/5 p-3">
       <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
-        {last
-          ? t`Checked ${last.checked} of ${last.total} channels`
-          : t`Searching the programme guide…`}
-        {hasNextPage && !isError && (
+        {localOnly
+          ? nativeQuery.isFetching
+            ? t`Searching the local guide…`
+            : t`Found ${ph({ count: rows.length })} matching channels`
+          : last
+            ? t`Checked ${ph({ checked: last.checked })} of ${ph({ total: last.total })} channels`
+            : t`Searching the programme guide…`}
+        {!localOnly && hasNextPage && !isError && (
           <BarButton onClick={() => setScan(!scan)}>
             {scan ? t`Pause search` : t`Continue search`}
           </BarButton>
         )}
-        {last && !isError && !isFetching && !hasNextPage && (
+        {!searching && !failed && (!hasNextPage || localOnly) && (
           <BarButton
-            onClick={() => void result.refetch()}
+            onClick={() => {
+              if (hasNativeIptv()) void nativeQuery.refetch();
+              if (!localOnly) void result.refetch();
+            }}
           >{t`Search again`}</BarButton>
         )}
-        {isError && (
+        {failed && (
           <BarButton
-            onClick={() => void result.refetch()}
+            onClick={() => {
+              if (hasNativeIptv()) void nativeQuery.refetch();
+              if (!localOnly) void result.refetch();
+            }}
           >{t`Guide unavailable. Retry`}</BarButton>
         )}
       </div>
-      {!rows.length && !isFetching && !isError && !hasNextPage && (
+      {!rows.length && !searching && !failed && (localOnly || !hasNextPage) && (
         <p>{t`No listing names both teams near kickoff. Try the channel list.`}</p>
       )}
       {rows.map(({ channel, programme, rank, id }) => (
@@ -196,9 +256,22 @@ function Scores(picks: Picks) {
     String(day.getDate()).padStart(2, '0'),
   ].join('');
   const query = useQuery({
-    queryKey: [...useKey(), 'scores', league, date],
-    queryFn: ({ signal }) =>
-      client.get<Fixture[]>('/LiveTv/Scores', { league, date }, signal),
+    queryKey: [...useKey(), 'scores', league, date, hasNativeIptv()],
+    queryFn: async ({ signal }) => {
+      if (isLocalOnlySession(client.base) && hasNativeIptv()) {
+        return nativeScores(league, date);
+      }
+      try {
+        return await client.get<Fixture[]>(
+          '/LiveTv/Scores',
+          { league, date },
+          signal
+        );
+      } catch (err) {
+        if (hasNativeIptv()) return nativeScores(league, date);
+        throw err;
+      }
+    },
     enabled: shown,
     refetchInterval: (current) =>
       shown &&
@@ -359,23 +432,40 @@ export default function SportsHub({
 }) {
   const [mode, setMode] = React.useState<Mode>(initial);
   const [selected, setSelected] = React.useState<BaseItemDto[]>([]);
+  const nativeState = useNativeMultiviewState();
+  const maxTiles = nativeState?.maxTiles ?? 4;
   const watching = mode === 'watch';
-  const back = () => (watching ? setMode('choose') : exit());
+  const back = () => {
+    if (watching) {
+      if (hasNativeMultiview()) closeNativeMultiview();
+      setMode('choose');
+    } else exit();
+  };
   useAction('back', back);
   const toggle = (channel: BaseItemDto) => {
-    if (watching && selected.length === 1) setMode('choose');
+    if (watching && selected.length === 1) {
+      if (hasNativeMultiview()) closeNativeMultiview();
+      setMode('choose');
+    }
     setSelected((items) =>
       items.some((c) => c.Id === channel.Id)
         ? items.filter((c) => c.Id !== channel.Id)
-        : items.length < 4
+        : items.length < maxTiles
           ? [...items, channel]
           : items
     );
   };
-  const picks = { selected, toggle, play };
+  const picks = { selected, maxTiles, toggle, play };
   return (
     <>
-      <div data-nav-top className="flex flex-wrap items-center gap-2">
+      <div
+        data-nav-top
+        className={
+          watching && hasNativeMultiview()
+            ? 'fixed bottom-3 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full bg-black/80 px-3 py-1.5 backdrop-blur'
+            : 'flex flex-wrap items-center gap-2'
+        }
+      >
         <BarButton onClick={back}>
           {watching ? t`Edit channels` : t`Live TV`}
         </BarButton>
@@ -399,7 +489,7 @@ export default function SportsHub({
                 setMode('watch');
               }}
             >
-              {t`Multiview`} ({selected.length}/4)
+              {t`Multiview`} ({selected.length}/{maxTiles})
             </BarButton>
           </>
         )}
