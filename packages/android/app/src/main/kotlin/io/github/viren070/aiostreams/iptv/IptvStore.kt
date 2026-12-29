@@ -626,7 +626,7 @@ internal class IptvStore(private val context: Context) {
                     arrayOf(row.first, row.second, clean),
                 )
             }
-            db.execSQL("UPDATE channels SET epg_id=? WHERE id=?", arrayOf(clean, channelId))
+            db.execSQL("UPDATE channels SET epg_id=? WHERE id=?", arrayOf<Any>(clean, channelId))
         }
     }
 

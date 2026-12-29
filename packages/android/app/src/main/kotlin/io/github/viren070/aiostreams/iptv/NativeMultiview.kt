@@ -140,7 +140,7 @@ internal class ExoMultiviewTileSession(private val context: Context) : Multiview
  * Runs up to 4 concurrent Onda Engine sessions (2 on 32-bit/low-RAM devices) with
  * per-tile HTTP headers, instant audio switching, per-tile retry, and live recovery telemetry.
  */
-class NativeMultiview(
+internal class NativeMultiview(
     private val context: Context,
     private val resolveLocal: (itemId: String) -> IptvPlaybackTarget?,
     private val send: (JsonObject) -> Unit,
