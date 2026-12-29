@@ -23,6 +23,10 @@ msgstr ""
 msgid "{at} on {channelName}"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "{channelCount} channels · {programCount} guide entries · {synced}"
+msgstr ""
+
 #: src/app/history/page.tsx
 msgid "{cleared, plural, one {Removed # title from the history} other {Removed # titles from the history}}"
 msgstr ""
@@ -373,6 +377,10 @@ msgstr ""
 msgid "{who} started {title}"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "+ Multiview"
+msgstr ""
+
 #: src/lib/playback/sound.ts
 msgid "+{amount} ms"
 msgstr ""
@@ -413,8 +421,20 @@ msgstr ""
 msgid "12-hour ({twelve})"
 msgstr ""
 
+#: src/app/settings/player.tsx
+msgid "15 s (Smooth)"
+msgstr ""
+
 #: src/app/settings/interface.tsx
 msgid "24-hour ({twentyFour})"
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "30 s (Heavy buffer)"
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "4 s (Low latency)"
 msgstr ""
 
 #: src/app/settings/audio.tsx
@@ -423,6 +443,10 @@ msgstr ""
 
 #: src/app/settings/audio.tsx
 msgid "7.1 surround"
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "8 s (Balanced)"
 msgstr ""
 
 #: src/app/settings/_components/version-settings.tsx
@@ -588,6 +612,14 @@ msgstr ""
 msgid "Add from Continue watching"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Add M3U / M3U8 playlist"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Add M3U playlist"
+msgstr ""
+
 #: src/app/item/_components/actions.tsx
 #: src/components/media/item-menu.tsx
 #: src/features/playlists/playlists.tsx
@@ -596,6 +628,14 @@ msgstr ""
 
 #: src/features/playlists/playlists.tsx
 msgid "Add to this playlist"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Add Xtream Codes"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Add Xtream Codes account"
 msgstr ""
 
 #: src/features/community/browser.tsx
@@ -638,6 +678,10 @@ msgstr ""
 
 #: src/lib/streams/index.ts
 msgid "Ahead"
+msgstr ""
+
+#: src/app.tsx
+msgid "AIOStreams · Local IPTV"
 msgstr ""
 
 #: src/lib/i18n.ts
@@ -855,8 +899,16 @@ msgstr ""
 msgid "Audio: {label}"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Auto-discovered from playlist url-tvg if blank"
+msgstr ""
+
 #: src/app/settings/playback.tsx
 msgid "Auto-play the first version"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Auto-refresh"
 msgstr ""
 
 #: src/app/settings/audio.tsx
@@ -868,6 +920,14 @@ msgstr ""
 
 #: src/app/settings/browsing.tsx
 msgid "Automatic lists episodes on narrow screens and puts them in a row on wide ones."
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "Automatic tries Onda first. Choose Onda Engine below to select it directly."
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "Available"
 msgstr ""
 
 #: src/app/link/page.tsx
@@ -892,6 +952,10 @@ msgstr ""
 
 #: src/app/settings/player.tsx
 msgid "Back in the player"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Back to Live TV"
 msgstr ""
 
 #: src/app/settings/_components/version-settings.tsx
@@ -1023,6 +1087,10 @@ msgstr ""
 msgid "Buffering"
 msgstr ""
 
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Buffering…"
+msgstr ""
+
 #: src/lib/playback/player-choice.ts
 msgid "Built-in mpv"
 msgstr ""
@@ -1072,6 +1140,7 @@ msgid "Can’t reach the server"
 msgstr ""
 
 #: src/app/downloads/page.tsx
+#: src/app/live-tv/_components/native-sources.tsx
 #: src/app/settings/_components/version-settings.tsx
 #: src/app/settings/streaming.tsx
 #: src/components/send-report.tsx
@@ -1126,6 +1195,7 @@ msgstr ""
 msgid "Change these on a phone, a computer or in a browser."
 msgstr ""
 
+#: src/app/live-tv/_components/multiview.tsx
 #: src/app/settings/apps.tsx
 msgid "Channel"
 msgstr ""
@@ -1134,11 +1204,16 @@ msgstr ""
 msgid "Channel down"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Channel name only"
+msgstr ""
+
 #: src/lib/input/keys.ts
 msgid "Channel up"
 msgstr ""
 
 #: src/app/favourites/page.tsx
+#: src/app/live-tv/_components/sports-hub.tsx
 #: src/app/live-tv/page.tsx
 #: src/app/search/page.tsx
 #: src/app/settings/audio.tsx
@@ -1146,10 +1221,6 @@ msgstr ""
 #: src/features/player/live.tsx
 #: src/features/player/options.tsx
 msgid "Channels"
-msgstr ""
-
-#: src/app/live-tv/page.tsx
-msgid "Channels show here once your setup has an addon with live TV."
 msgstr ""
 
 #: src/features/player/chapters.tsx
@@ -1170,6 +1241,11 @@ msgstr ""
 msgid "Check now"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Checked {checked} of {total} channels"
+msgstr ""
+
+#: src/app/live-tv/page.tsx
 #: src/app/settings/apps.tsx
 #: src/lib/hosts/shell/updates.ts
 msgid "Checking…"
@@ -1198,6 +1274,18 @@ msgstr ""
 #: src/features/downloads/choose-episodes.tsx
 #: src/features/downloads/download-button.tsx
 msgid "Choose episodes"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Choose local M3U file"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Choose local XML / XML.GZ file"
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "Choose the built-in player above to use Onda."
 msgstr ""
 
 #: src/app/settings/cache.tsx
@@ -1330,6 +1418,10 @@ msgstr ""
 msgid "Continue"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Continue search"
+msgstr ""
+
 #: src/app/home/page.tsx
 #: src/app/settings/browsing.tsx
 #: src/components/shell/watch-next.tsx
@@ -1422,6 +1514,10 @@ msgstr ""
 msgid "Could not find versions: {message}"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Could not import IPTV source"
+msgstr ""
+
 #: src/features/party/not-in-party.tsx
 msgid "Could not join"
 msgstr ""
@@ -1483,12 +1579,20 @@ msgstr ""
 msgid "Could not load your favourites"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Could not open file picker"
+msgstr ""
+
 #: src/components/media/random-pick.tsx
 msgid "Could not pick one."
 msgstr ""
 
 #: src/lib/subtitles/files.ts
 msgid "Could not read that file"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Could not remove source"
 msgstr ""
 
 #: src/lib/jellyfin/user-config.ts
@@ -1600,8 +1704,16 @@ msgstr ""
 msgid "Custom link"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Custom XMLTV URL (optional)"
+msgstr ""
+
 #: src/lib/i18n.ts
 msgid "Cyan"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Daily"
 msgstr ""
 
 #: src/components/media/sort-picker.tsx
@@ -1638,6 +1750,10 @@ msgstr ""
 #: src/app/settings/theme.tsx
 #: src/lib/i18n.ts
 msgid "Default"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Default player agent"
 msgstr ""
 
 #: src/features/player/options.tsx
@@ -1895,8 +2011,17 @@ msgstr ""
 msgid "Each filter shows as a pill above the version list. Its search is words that must all appear, or a regular expression between slashes, such as /2160p|4k/. Case never matters."
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
 #: src/app/settings/_components/version-settings.tsx
 msgid "Edit"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Edit channels"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Edit IPTV source"
 msgstr ""
 
 #: src/features/player/options.tsx
@@ -1992,6 +2117,18 @@ msgstr ""
 msgid "Every {list} at {time}"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Every 12 hours"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Every 6 hours"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Every hour"
+msgstr ""
+
 #: src/app/history/page.tsx
 #: src/app/settings/page.tsx
 msgid "Everyone"
@@ -2016,6 +2153,10 @@ msgstr ""
 
 #: src/app/settings/player.tsx
 msgid "ExoPlayer, which uses less battery, and mpv for a video this device has no decoder for."
+msgstr ""
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Expand"
 msgstr ""
 
 #: src/app/history/page.tsx
@@ -2084,6 +2225,10 @@ msgstr ""
 
 #: src/features/versions/version-list.tsx
 msgid "Filter versions"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Find channels"
 msgstr ""
 
 #: src/app/settings/playback.tsx
@@ -2176,6 +2321,10 @@ msgstr ""
 msgid "Forward"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Found {count} matching channels"
+msgstr ""
+
 #: src/lib/hosts/shell/player.ts
 msgid "Frame timings"
 msgstr ""
@@ -2199,6 +2348,8 @@ msgid "Full"
 msgstr ""
 
 #: src/app/live-tv/_components/channel-details.tsx
+#: src/app/live-tv/_components/multiview.tsx
+#: src/app/live-tv/page.tsx
 #: src/features/player/options.tsx
 #: src/lib/input/actions.ts
 msgid "Full screen"
@@ -2274,6 +2425,10 @@ msgstr ""
 msgid "Guide"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Guide unavailable. Retry"
+msgstr ""
+
 #: src/app/settings/player.tsx
 msgid "Hardware decoding"
 msgstr ""
@@ -2337,6 +2492,10 @@ msgstr ""
 
 #: src/features/player/next-episode.tsx
 msgid "Hide"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Hide channels"
 msgstr ""
 
 #: src/app/history/page.tsx
@@ -2405,6 +2564,10 @@ msgid "How long the hero stays on a featured title while it rotates."
 msgstr ""
 
 #: src/app/settings/player.tsx
+msgid "How many seconds Onda Engine buffers ahead. Lower values reduce channel zap latency; higher values absorb unstable IPTV connections."
+msgstr ""
+
+#: src/app/settings/player.tsx
 msgid "How much of the video the player holds in memory: ahead, to ride out a slow connection, and behind, to seek back at once. Automatic sizes it from this device's memory."
 msgstr ""
 
@@ -2446,6 +2609,14 @@ msgstr ""
 
 #: src/app/settings/streaming.tsx
 msgid "Import a file"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Imported {channelCount} channels ({programCount} programmes)"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Importing…"
 msgstr ""
 
 #: src/lib/discord.ts
@@ -2518,6 +2689,14 @@ msgstr ""
 msgid "iOS app"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "IPTV guide refreshed"
+msgstr ""
+
+#: src/app/live-tv/page.tsx
+msgid "IPTV sources"
+msgstr ""
+
 #: src/app/settings/_components/licenses.tsx
 msgid "It came with no licence text."
 msgstr ""
@@ -2563,6 +2742,10 @@ msgstr ""
 msgid "Jump through the video"
 msgstr ""
 
+#: src/app/live-tv/page.tsx
+msgid "Jump to now"
+msgstr ""
+
 #: src/lib/format.ts
 msgid "just now"
 msgstr ""
@@ -2581,6 +2764,10 @@ msgstr ""
 
 #: src/features/party/in-party.tsx
 msgid "Keeping in step"
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "Keeps a standby connection ready on live IPTV streams to recover quickly when a feed drops."
 msgstr ""
 
 #: src/app/settings/player.tsx
@@ -2651,12 +2838,24 @@ msgstr ""
 msgid "Later"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "League"
+msgstr ""
+
 #: src/app.tsx
 msgid "Leave {from} to add {adding}?"
 msgstr ""
 
 #: src/app.tsx
 msgid "Leave {from} to open this on {target}?"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Leave blank to keep saved password"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Leave blank to keep saved playlist"
 msgstr ""
 
 #: src/app/servers/page.tsx
@@ -2731,6 +2930,10 @@ msgstr ""
 msgid "List only my languages"
 msgstr ""
 
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Listen"
+msgstr ""
+
 #: src/app/search/page.tsx
 msgid "Listening…"
 msgstr ""
@@ -2748,12 +2951,20 @@ msgid "Live"
 msgstr ""
 
 #: src/app/home/page.tsx
+#: src/app/live-tv/_components/sports-hub.tsx
 #: src/app/live-tv/page.tsx
 #: src/app/settings/browsing.tsx
 #: src/app/settings/interface.tsx
-#: src/components/shell/layout.tsx
 #: src/lib/input/actions.ts
 msgid "Live TV"
+msgstr ""
+
+#: src/components/shell/layout.tsx
+msgid "Live TV / IPTV"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Load more channels"
 msgstr ""
 
 #: src/components/media/media-row/loading.tsx
@@ -2761,9 +2972,34 @@ msgstr ""
 msgid "Loading"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Loading channels…"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Loading scores…"
+msgstr ""
+
 #: src/app/settings/_components/pack-list.tsx
 #: src/app/settings/streaming.tsx
 msgid "Loading…"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Local file"
+msgstr ""
+
+#: src/app.tsx
+#: src/app/servers/page.tsx
+msgid "Local IPTV"
+msgstr ""
+
+#: src/app/servers/page.tsx
+msgid "Local IPTV · Onda"
+msgstr ""
+
+#: src/app/servers/page.tsx
+msgid "Local IPTV (Onda)"
 msgstr ""
 
 #: src/features/player/controls.tsx
@@ -2793,6 +3029,22 @@ msgstr ""
 #: src/features/player/options.tsx
 #: src/lib/input/actions.ts
 msgid "Lower subtitles"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "M3U"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "M3U / File"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "M3U / M3U8 URL or local file"
+msgstr ""
+
+#: src/app/servers/page.tsx
+msgid "M3U, Xtream, XMLTV guide & native Multiview on this device — no server required."
 msgstr ""
 
 #: src/app/settings/player.tsx
@@ -2846,8 +3098,17 @@ msgstr ""
 msgid "Marked unwatched"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/page.tsx
+msgid "Match scores"
+msgstr ""
+
 #: src/app/settings/player.tsx
 msgid "Match the video's frame rate"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Max Multiview streams"
 msgstr ""
 
 #: src/components/shell/window-controls.tsx
@@ -2986,6 +3247,12 @@ msgstr ""
 msgid "mpv.conf, input.conf, scripts and shaders in this folder apply to the built-in mpv."
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/page.tsx
+msgid "Multiview"
+msgstr ""
+
+#: src/app/live-tv/_components/multiview.tsx
 #: src/features/player/picture-in-picture.tsx
 #: src/features/player/volume.tsx
 #: src/lib/input/actions.ts
@@ -2996,10 +3263,19 @@ msgstr ""
 msgid "Mute key"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "My IPTV"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
 #: src/app/settings/_components/version-settings.tsx
 #: src/components/media/sort-picker.tsx
 #: src/features/playlists/playlists.tsx
 msgid "Name"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Native IPTV Sources"
 msgstr ""
 
 #: src/app/settings/interface.tsx
@@ -3020,6 +3296,10 @@ msgstr ""
 
 #: src/app/settings/playback.tsx
 msgid "Never"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Never synced"
 msgstr ""
 
 #: src/app/sign-in/page.tsx
@@ -3109,6 +3389,10 @@ msgstr ""
 msgid "No channel {typed}"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "No channels found"
+msgstr ""
+
 #: src/app/live-tv/page.tsx
 msgid "No channels in this group."
 msgstr ""
@@ -3129,6 +3413,10 @@ msgstr ""
 msgid "No favourite channels yet."
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "No games for this league on this date."
+msgstr ""
+
 #: src/app/settings/cache.tsx
 #: src/app/settings/streaming.tsx
 msgid "No limit"
@@ -3138,8 +3426,12 @@ msgstr ""
 msgid "No line matches."
 msgstr ""
 
-#: src/app/live-tv/page.tsx
-msgid "No live TV here"
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "No listing names both teams near kickoff. Try the channel list."
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "No local IPTV sources configured yet. Add an M3U playlist or Xtream Codes login above to stream natively with Onda Engine."
 msgstr ""
 
 #: src/features/party/chat.tsx
@@ -3172,6 +3464,10 @@ msgstr ""
 
 #: src/features/playlists/playlists.tsx
 msgid "No playlists yet. Make one here, or add a title to one from its menu."
+msgstr ""
+
+#: src/app/live-tv/page.tsx
+msgid "No programme information"
 msgstr ""
 
 #: src/lib/jellyfin/servers.ts
@@ -3331,6 +3627,10 @@ msgstr ""
 msgid "Notifications"
 msgstr ""
 
+#: src/app/live-tv/page.tsx
+msgid "Now"
+msgstr ""
+
 #: src/app/history/_components/sessions.tsx
 msgid "Now playing"
 msgstr ""
@@ -3451,6 +3751,20 @@ msgstr ""
 msgid "Once you rest on a title for a moment. In the hero, only one you went to."
 msgstr ""
 
+#: src/app/live-tv/_components/multiview.tsx
+#: src/app/live-tv/_components/native-sources.tsx
+#: src/app/settings/player.tsx
+msgid "Onda Engine"
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "Onda live read-ahead buffer"
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "Onda standby live reconnect"
+msgstr ""
+
 #: src/app/settings/starting.tsx
 msgid "One at a time"
 msgstr ""
@@ -3512,6 +3826,10 @@ msgstr ""
 msgid "Open"
 msgstr ""
 
+#: src/app/live-tv/page.tsx
+msgid "Open configuration"
+msgstr ""
+
 #: src/app/downloads/page.tsx
 #: src/app/settings/apps.tsx
 #: src/app/settings/player.tsx
@@ -3526,8 +3844,20 @@ msgstr ""
 msgid "Open link"
 msgstr ""
 
+#: src/app/servers/page.tsx
+msgid "Open Local IPTV"
+msgstr ""
+
+#: src/app/servers/page.tsx
+msgid "Open Local IPTV (Onda Engine)"
+msgstr ""
+
 #: src/lib/i18n.ts
 msgid "Open main menu"
+msgstr ""
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Open player"
 msgstr ""
 
 #: src/features/playlists/playlists.tsx
@@ -3544,6 +3874,10 @@ msgstr ""
 
 #: src/components/shell/link-code.tsx
 msgid "Open this on another device"
+msgstr ""
+
+#: src/app/live-tv/page.tsx
+msgid "Open your AIOStreams configuration and add the M3U addon. Enter your playlist and XMLTV guide URLs, or upload both files on a server with Onda upload support. Save the configuration and refresh here."
 msgstr ""
 
 #: src/lib/input/actions.ts
@@ -3691,6 +4025,7 @@ msgstr ""
 msgid "Pass surround audio through"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
 #: src/app/sign-in/page.tsx
 msgid "Password"
 msgstr ""
@@ -3731,6 +4066,10 @@ msgstr ""
 
 #: src/app/downloads/page.tsx
 msgid "Pause all"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Pause search"
 msgstr ""
 
 #: src/app/history/_components/sessions.tsx
@@ -3846,6 +4185,8 @@ msgstr ""
 #: src/app/item/_components/header.tsx
 #: src/app/item/_components/no-details.tsx
 #: src/app/live-tv/_components/channel-details.tsx
+#: src/app/live-tv/_components/multiview.tsx
+#: src/app/live-tv/page.tsx
 #: src/components/media/hero.tsx
 #: src/components/media/item-menu.tsx
 #: src/components/media/random-pick.tsx
@@ -3973,6 +4314,10 @@ msgstr ""
 msgid "Play with mpv"
 msgstr ""
 
+#: src/app/settings/player.tsx
+msgid "Play with Onda Engine."
+msgstr ""
+
 #: src/lib/input/keys.ts
 msgid "Play/Pause"
 msgstr ""
@@ -4087,6 +4432,10 @@ msgstr ""
 
 #: src/features/remote/remote-sheet.tsx
 msgid "Position"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Possible match from description"
 msgstr ""
 
 #: src/app/settings/browsing.tsx
@@ -4307,6 +4656,10 @@ msgstr ""
 msgid "Recent searches"
 msgstr ""
 
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Reconnecting"
+msgstr ""
+
 #: src/features/party/party-layer.tsx
 msgid "Reconnecting to the party…"
 msgstr ""
@@ -4322,8 +4675,25 @@ msgid "Red"
 msgstr ""
 
 #: src/app/item/_components/no-details.tsx
+#: src/app/live-tv/_components/native-sources.tsx
 #: src/components/media/no-catalogs.tsx
 msgid "Refresh"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Refresh all"
+msgstr ""
+
+#: src/app/live-tv/page.tsx
+msgid "Refresh channels"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Refresh failed"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Refreshing…"
 msgstr ""
 
 #: src/lib/hosts/shell/player.ts
@@ -4352,6 +4722,7 @@ msgid "Remember picks"
 msgstr ""
 
 #: src/app/live-tv/_components/channel-details.tsx
+#: src/app/live-tv/page.tsx
 msgid "Remind me"
 msgstr ""
 
@@ -4364,9 +4735,12 @@ msgid "Reminder removed"
 msgstr ""
 
 #: src/app/live-tv/_components/channel-details.tsx
+#: src/app/live-tv/page.tsx
 msgid "Reminder set"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+#: src/app/live-tv/_components/sports-hub.tsx
 #: src/app/search/page.tsx
 #: src/app/servers/page.tsx
 #: src/app/settings/_components/common.tsx
@@ -4390,6 +4764,10 @@ msgstr ""
 
 #: src/app/search/page.tsx
 msgid "Remove {term}"
+msgstr ""
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Remove channel"
 msgstr ""
 
 #: src/app/item/_components/actions.tsx
@@ -4416,6 +4794,10 @@ msgstr ""
 
 #: src/app/servers/page.tsx
 msgid "Remove server"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Removed {name}"
 msgstr ""
 
 #: src/app/history/page.tsx
@@ -4524,6 +4906,8 @@ msgstr ""
 msgid "Retimed and synced automatically"
 msgstr ""
 
+#: src/app/live-tv/_components/multiview.tsx
+#: src/app/live-tv/_components/sports-hub.tsx
 #: src/lib/i18n.ts
 msgid "Retry"
 msgstr ""
@@ -4591,6 +4975,10 @@ msgstr ""
 
 #: src/app/settings/cache.tsx
 msgid "Save activity"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Save and import"
 msgstr ""
 
 #: src/app/settings/cache.tsx
@@ -4665,6 +5053,10 @@ msgstr ""
 msgid "Scan the code with your phone, or open this address in a browser."
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Scores unavailable. Retry"
+msgstr ""
+
 #: src/app/item/_components/trailer.tsx
 msgid "Scroll up for playback controls"
 msgstr ""
@@ -4688,12 +5080,17 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
 #: src/features/versions/version-list.tsx
 msgid "Search again"
 msgstr ""
 
 #: src/app/search/page.tsx
 msgid "Search by voice"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Search loaded channels or current programmes"
 msgstr ""
 
 #: src/features/community/browser.tsx
@@ -4714,6 +5111,14 @@ msgstr ""
 
 #: src/lib/discord.ts
 msgid "Searching"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Searching the local guide…"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Searching the programme guide…"
 msgstr ""
 
 #: src/features/player/pause-screen.tsx
@@ -4822,8 +5227,16 @@ msgstr ""
 msgid "server error"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Server URL"
+msgstr ""
+
 #: src/features/player/options.tsx
 msgid "Set by hand"
+msgstr ""
+
+#: src/app/live-tv/page.tsx
+msgid "Set up IPTV"
 msgstr ""
 
 #: src/app/settings/page.tsx
@@ -5194,6 +5607,10 @@ msgstr ""
 msgid "Speed up while held"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Sports & News"
+msgstr ""
+
 #: src/app/settings/apps.tsx
 msgid "Stable"
 msgstr ""
@@ -5262,14 +5679,26 @@ msgstr ""
 msgid "Stops playing"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Stored encrypted on this device. Supports M3U playlists, Xtream Codes logins, XMLTV guides, catch-up and native Multiview."
+msgstr ""
+
 #: src/app/settings/about.tsx
 #: src/lib/playback/use-player.ts
 msgid "Stream engine"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Stream format"
+msgstr ""
+
 #: src/app/player/page.tsx
 #: src/features/versions/version-list.tsx
 msgid "Stream link copied"
+msgstr ""
+
+#: src/app/live-tv/_components/multiview.tsx
+msgid "Stream unavailable in Multiview"
 msgstr ""
 
 #: src/lib/streams/index.ts
@@ -5441,6 +5870,10 @@ msgstr ""
 
 #: src/features/player/options.tsx
 msgid "Sync to a line…"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Synced"
 msgstr ""
 
 #: src/features/player/options.tsx
@@ -5685,6 +6118,10 @@ msgstr ""
 
 #: src/app/settings/apps.tsx
 msgid "The movie or show whose page is open."
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "The native engine did not load. Check that you installed the Onda APK for this device."
 msgstr ""
 
 #: src/components/shell/new-app-notice.tsx
@@ -5969,6 +6406,10 @@ msgstr ""
 msgid "This server has no details for {id}."
 msgstr ""
 
+#: src/app/live-tv/page.tsx
+msgid "This server has no Live TV channels for the current profile."
+msgstr ""
+
 #: src/components/media/no-catalogs.tsx
 msgid "This server shares no movie or show catalogs with this account."
 msgstr ""
@@ -6055,10 +6496,12 @@ msgid "Titles, synopses and version names stay in the language the server sends.
 msgstr ""
 
 #: src/app/calendar/page.tsx
+#: src/app/live-tv/_components/sports-hub.tsx
 #: src/app/live-tv/page.tsx
 msgid "Today"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
 #: src/app/live-tv/page.tsx
 msgid "Tomorrow"
 msgstr ""
@@ -6130,6 +6573,10 @@ msgstr ""
 msgid "Try again"
 msgstr ""
 
+#: src/app/settings/player.tsx
+msgid "Try Onda Engine first, then ExoPlayer and mpv for unsupported videos."
+msgstr ""
+
 #: src/lib/party/party.ts
 msgid "Try starting the party again."
 msgstr ""
@@ -6189,6 +6636,11 @@ msgstr ""
 #: src/components/media/episodes.tsx
 #: src/lib/format.ts
 msgid "Unaired"
+msgstr ""
+
+#: src/app/live-tv/_components/multiview.tsx
+#: src/app/settings/player.tsx
+msgid "Unavailable"
 msgstr ""
 
 #: src/app/settings/browsing.tsx
@@ -6346,6 +6798,18 @@ msgstr ""
 msgid "User or UUID"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "User-Agent (optional)"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Username"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Uses Xtream xmltv.php automatically if blank"
+msgstr ""
+
 #: src/app/sign-in/page.tsx
 msgid "UUID or alias"
 msgstr ""
@@ -6487,6 +6951,7 @@ msgid "Wasted"
 msgstr ""
 
 #: src/app/live-tv/_components/channel-details.tsx
+#: src/app/live-tv/page.tsx
 #: src/features/live-tv/live-reminders.tsx
 msgid "Watch"
 msgstr ""
@@ -6497,6 +6962,10 @@ msgstr ""
 
 #: src/app/settings/account.tsx
 msgid "Watch as someone else on this configuration. A profile with a PIN needs it again after switching away."
+msgstr ""
+
+#: src/app/live-tv/_components/sports-hub.tsx
+msgid "Watch live"
 msgstr ""
 
 #: src/app/settings/playback.tsx
@@ -6741,6 +7210,18 @@ msgstr ""
 msgid "Writer"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "XMLTV guide URL or file (optional)"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Xtream"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Xtream Codes"
+msgstr ""
+
 #: src/app/settings/browsing.tsx
 msgid "Year"
 msgstr ""
@@ -6749,6 +7230,7 @@ msgstr ""
 msgid "Yellow"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-hub.tsx
 #: src/app/live-tv/page.tsx
 msgid "Yesterday"
 msgstr ""
