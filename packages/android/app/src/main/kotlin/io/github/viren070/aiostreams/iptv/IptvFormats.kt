@@ -87,14 +87,20 @@ internal fun boundedStream(raw: InputStream, limit: Long): InputStream {
     }
 }
 
-private val ATTR_REGEX = Regex("""([\w-]+)="([^"]*)"""")
+private val ATTR_REGEX = Regex("""([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"',]+))""")
+
+private fun playlistAttributes(line: String) = ATTR_REGEX.findAll(line).associate { match ->
+    val value = match.groups[2] ?: match.groups[3] ?: match.groups[4]!!
+    match.groupValues[1].lowercase(Locale.US) to value.value.trim()
+}
+
 private val FLUSSONIC_REGEX = Regex("""^(https?://[^/]+)/(.*)/([^/]*)(mpegts|\.m3u8)$""", RegexOption.IGNORE_CASE)
 private val FLUSSONIC_ANY_REGEX = Regex("""^(https?://[^/]+)/(.*)/[^/]*$""", RegexOption.IGNORE_CASE)
 private val XTREAM_URL_REGEX = Regex("""^(https?://[^/]+)/(?:live/)?([^/]+)/([^/]+)/([^/.]+)(\.m3u8?|\.ts)?$""", RegexOption.IGNORE_CASE)
 private val CATCHUP_TOKEN = Regex("""\$\{\(([be])\)([^{}]*)\}|\$?\{(utc|start|utcend|end|lutc|now|timestamp|duration|offset|[YmdHMS])(?::([^{}]*))?\}""")
 private val NOW_TOKEN = Regex("""\{lutc\}|\$\{(?:now|timestamp)\}""")
 private val NON_ALNUM = Regex("""[^\p{L}\p{N}]+""")
-private val XMLTV_TIME_REGEX = Regex("""^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*(?:([+-])(\d{2}):?(\d{2})|Z)?$""")
+private val XMLTV_TIME_REGEX = Regex("""^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*(?:([+-])(\d{2}):?(\d{2})|Z)?$""")
 private val ISO_TIME_REGEX = Regex("""^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|([+-])(\d{2}):?(\d{2}))$""")
 private val UTC_TZ: TimeZone = TimeZone.getTimeZone("UTC")
 
@@ -267,9 +273,7 @@ internal fun parseM3u(
             line.startsWith("#EXT-X-MEDIA-SEQUENCE") || line.startsWith("#EXT-X-STREAM-INF") ->
                 error("Media playlist instead of channel list")
             line.startsWith("#EXTM3U") -> {
-                val attrs = ATTR_REGEX.findAll(line).associate {
-                    it.groupValues[1].lowercase(Locale.US) to it.groupValues[2].trim()
-                }
+                val attrs = playlistAttributes(line)
                 val rawEpg = (attrs["url-tvg"] ?: attrs["x-tvg-url"] ?: attrs["tvg-url"]).orEmpty()
                 val epgUrls = rawEpg.split(',', ' ')
                     .map { it.trim() }
@@ -321,9 +325,7 @@ internal fun parseM3u(
                 }
             }
             line.isNotEmpty() && !line.startsWith("#") && metaLine.isNotEmpty() -> {
-                val attrs = ATTR_REGEX.findAll(metaLine).associate {
-                    it.groupValues[1].lowercase(Locale.US) to it.groupValues[2].trim()
-                }
+                val attrs = playlistAttributes(metaLine)
                 val displayName = ATTR_REGEX.replace(metaLine, "").substringAfter(',', "").trim()
                     .ifEmpty { attrs["tvg-name"].orEmpty() }
                 val channelHeaders = linkedMapOf<String, String>().apply {
@@ -389,7 +391,7 @@ internal fun parseXmltvTime(raw: String?): Long? = runCatching {
             m.groupValues[3].toInt(),
             m.groupValues[4].toInt(),
             m.groupValues[5].toInt(),
-            m.groupValues[6].toInt(),
+            m.groupValues[6].toIntOrNull() ?: 0,
         )
     }
     val sign = m.groupValues[7]
@@ -435,6 +437,8 @@ internal fun parseXmltv(
     var progIcon = ""
 
     var textTarget = ""
+    // XMLTV stop is optional. Keep only the last unfinished listing per channel.
+    val pending = mutableMapOf<String, XmltvProgram>()
     val minEnd = nowMs - pastWindowMs
     val maxStart = nowMs + futureWindowMs
 
@@ -508,21 +512,22 @@ internal fun parseXmltv(
                     val s = progStart
                     val e = progEnd
                     val title = progTitle.trim()
-                    if (inProgramme && s != null && e != null && e > s && progCh.isNotEmpty() && title.isNotEmpty()) {
-                        if (e > minEnd && s < maxStart) {
-                            val sub = progSubtitle.trim().takeUnless { it.equals(title, ignoreCase = true) }.orEmpty()
-                            onProgram(
-                                XmltvProgram(
-                                    channelId = progCh,
-                                    startMs = s,
-                                    endMs = e,
-                                    title = title,
-                                    subtitle = sub,
-                                    description = progDesc.trim(),
-                                    category = progCat.trim(),
-                                    icon = progIcon,
-                                )
+                    if (inProgramme && s != null && progCh.isNotEmpty()) {
+                        pending.remove(progCh)?.let { previous ->
+                            if (s > previous.startMs && s > minEnd) onProgram(previous.copy(endMs = s))
+                        }
+                        if (title.isNotEmpty() && s < maxStart && (e == null || (e > s && e > minEnd))) {
+                            val program = XmltvProgram(
+                                channelId = progCh,
+                                startMs = s,
+                                endMs = e ?: 0L,
+                                title = title,
+                                subtitle = progSubtitle.trim().takeUnless { it.equals(title, ignoreCase = true) }.orEmpty(),
+                                description = progDesc.trim(),
+                                category = progCat.trim(),
+                                icon = progIcon,
                             )
+                            if (e == null) pending[progCh] = program else onProgram(program)
                         }
                     }
                     inProgramme = false
@@ -531,6 +536,24 @@ internal fun parseXmltv(
             }
         }
     }
+}
+
+private val QUALITY_SUFFIX = Regex("""@(sd|hd|fhd|uhd|4k)$""")
+
+internal fun resolveGuideId(
+    channel: ParsedChannel,
+    programIds: Set<String>,
+    idsByLowerCase: Map<String, String>,
+    idsByName: Map<String, String>,
+): String {
+    val id = channel.tvgId
+    if (id in programIds) return id
+    val lower = id.lowercase()
+    return idsByLowerCase[lower]
+        ?: idsByLowerCase[lower.replace(QUALITY_SUFFIX, "")]
+        ?: idsByName[normalizeEpgKey(channel.tvgName)]
+        ?: idsByName[normalizeEpgKey(channel.name)]
+        ?: id
 }
 
 internal fun normalizeEpgKey(value: String): String =

@@ -92,6 +92,38 @@ fun main() {
     check(programs[0].category == "Sports")
     check(programs[0].icon == "https://img.example/nba.jpg")
 
+    // Some XMLTV feeds give times to the minute, including an explicit offset.
+    val minuteXml = xml.replace("00 -0500", " -0500")
+    val minutePrograms = mutableListOf<XmltvProgram>()
+    parseXmltv(KXmlParser(), minuteXml.byteInputStream(), startMs) { minutePrograms.add(it) }
+    check(minutePrograms == programs) { "Expected the same schedule with minute precision" }
+
+    val alternateChannels = mutableListOf<ParsedChannel>()
+    parseM3u(
+        m3u.replace("tvg-id=\"espn.us\"", "tvg-id = 'espn.us'").replace("tvg-id=\"xc1\"", "tvg-id=xc1").byteInputStream(),
+        "https://provider.example/lists/main.m3u8",
+    ) { alternateChannels.add(it) }
+    check(alternateChannels == channels) { "Lost playlist guide IDs" }
+
+    val noStops = """
+        <tv>
+          <programme channel="espn.us" start="20260101170000"><title>Basketball</title></programme>
+          <programme channel="other" start="20260101180000"><title>News</title></programme>
+          <programme channel="espn.us" start="20260101190000"><title>Next</title></programme>
+        </tv>
+    """.trimIndent()
+    val inferred = mutableListOf<XmltvProgram>()
+    parseXmltv(KXmlParser(), noStops.byteInputStream(), startMs) { inferred.add(it) }
+    check(inferred.single().title == "Basketball" && inferred.single().endMs == startMs + 7_200_000L)
+
+    val ids = programs.map { it.channelId }.toSet()
+    val byId = ids.associateBy { it.lowercase() }
+    fun match(id: String) = resolveGuideId(espn.copy(tvgId = id), ids, byId, emptyMap())
+    check(match("ESPN.US@HD") == "espn.us")
+    check(match("espn.us@West") == "espn.us@West")
+    check(match("espn.us@HD") == "espn.us")
+    check(resolveGuideId(espn.copy(tvgId = ""), ids, byId, mapOf("espn hd" to "espn.us")) == "espn.us")
+
     val teams = listOf(listOf("Miami Heat", "Heat"), listOf("Boston Celtics", "Celtics"))
     check(matchesFixture("${programs[0].title} ${programs[0].subtitle}", teams))
     check(!matchesFixture("Heat vs Bulls", teams))

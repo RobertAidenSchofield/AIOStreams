@@ -103,7 +103,7 @@ class IptvChannel(
                 for (s in store.listSources(profileKey)) add(sourceJson(s))
             }
             "iptv-source-save" -> {
-                val saved = store.saveSource(parseSourceInput(msg, profileKey))
+                val saved = store.saveSource(parseSourceInput(msg, profileKey), clearEpg = msg.bool("clearEpg") == true)
                 val refreshed = if (msg.bool("refresh") != false) store.refreshSource(saved.id) else saved
                 sourceJson(refreshed)
             }

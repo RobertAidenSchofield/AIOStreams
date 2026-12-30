@@ -78,6 +78,7 @@ export interface NativeIptvSourceInput {
   name: string;
   m3uUrl?: string;
   epgUrl?: string;
+  clearEpg?: boolean;
   server?: string;
   username?: string;
   password?: string;

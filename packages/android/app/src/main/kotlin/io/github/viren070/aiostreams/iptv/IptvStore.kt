@@ -423,7 +423,7 @@ internal class IptvStore(private val context: Context) {
         )
     }
 
-    fun saveSource(input: IptvSourceRecord): IptvSourceRecord = synchronized(writeLock) {
+    fun saveSource(input: IptvSourceRecord, clearEpg: Boolean = false): IptvSourceRecord = synchronized(writeLock) {
         val id = input.id.ifBlank { UUID.randomUUID().toString() }
         val existing = getSource(id)
         val profileKey = input.profileKey.ifBlank { existing?.profileKey.orEmpty() }
@@ -432,7 +432,9 @@ internal class IptvStore(private val context: Context) {
             if (kind == "xtream") "Xtream IPTV" else "M3U Playlist"
         }.take(100)
         val resolvedM3u = input.m3uUrl.trim().ifEmpty { existing?.m3uUrl.orEmpty() }
-        val resolvedEpg = input.epgUrl.trim()
+        val resolvedEpg = input.epgUrl.trim().ifEmpty {
+            if (clearEpg) "" else existing?.epgUrl.orEmpty()
+        }
         val resolvedServer = input.server.trim().ifEmpty { existing?.server.orEmpty() }
         val resolvedUser = input.username.trim().ifEmpty { existing?.username.orEmpty() }
         val resolvedPass = input.password.ifEmpty { existing?.password.orEmpty() }
@@ -594,7 +596,7 @@ internal class IptvStore(private val context: Context) {
             // Parse XMLTV guides (best-effort: channels still import cleanly even if EPG fails).
             val xmltvIdExact = hashSetOf<String>()
             val xmltvIdLower = hashMapOf<String, String>()
-            val xmltvByNormName = hashMapOf<String, String>()
+            val xmltvChannels = mutableListOf<XmltvChannel>()
             val xmltvIcons = hashMapOf<String, String>()
             val rawPrograms = mutableListOf<XmltvProgram>()
             var epgWarning: String? = null
@@ -607,13 +609,8 @@ internal class IptvStore(private val context: Context) {
                             input = stream,
                             nowMs = now,
                             onChannel = { ch ->
-                                xmltvIdExact.add(ch.id)
-                                xmltvIdLower.putIfAbsent(ch.id.lowercase(), ch.id)
+                                xmltvChannels.add(ch)
                                 if (ch.icon.isNotEmpty()) xmltvIcons.putIfAbsent(ch.id, ch.icon)
-                                for (dn in ch.displayNames) {
-                                    val norm = normalizeEpgKey(dn)
-                                    if (norm.isNotEmpty()) xmltvByNormName.putIfAbsent(norm, ch.id)
-                                }
                             },
                             onProgram = { prog ->
                                 xmltvIdExact.add(prog.channelId)
@@ -628,20 +625,20 @@ internal class IptvStore(private val context: Context) {
                 }
             }
 
+            // A channel declaration without listings must not shadow a usable guide.
+            val xmltvByNormName = hashMapOf<String, String>()
+            for (ch in xmltvChannels) {
+                if (ch.id !in xmltvIdExact) continue
+                for (name in ch.displayNames) {
+                    val key = normalizeEpgKey(name)
+                    if (key.isNotEmpty()) xmltvByNormName.putIfAbsent(key, ch.id)
+                }
+            }
             val matchedEpgIds = hashSetOf<String>()
             val resolvedChannels = parsedChannels.map { ch ->
                 val overrideId = overrides[ch.extId] ?: overrides[ch.name]
-                val resolvedEpg = when {
-                    !overrideId.isNullOrBlank() -> overrideId
-                    ch.tvgId.isNotEmpty() && ch.tvgId in xmltvIdExact -> ch.tvgId
-                    ch.tvgId.isNotEmpty() && xmltvIdLower.containsKey(ch.tvgId.lowercase()) ->
-                        xmltvIdLower[ch.tvgId.lowercase()]!!
-                    ch.tvgName.isNotEmpty() && xmltvByNormName.containsKey(normalizeEpgKey(ch.tvgName)) ->
-                        xmltvByNormName[normalizeEpgKey(ch.tvgName)]!!
-                    xmltvByNormName.containsKey(normalizeEpgKey(ch.name)) ->
-                        xmltvByNormName[normalizeEpgKey(ch.name)]!!
-                    else -> ch.tvgId
-                }
+                val resolvedEpg = overrideId?.takeIf { it.isNotBlank() }
+                    ?: resolveGuideId(ch, xmltvIdExact, xmltvIdLower, xmltvByNormName)
                 if (resolvedEpg.isNotEmpty()) matchedEpgIds.add(resolvedEpg)
                 val logo = ch.logo.ifEmpty { xmltvIcons[resolvedEpg].orEmpty() }
                 ch.copy(tvgId = resolvedEpg, logo = logo)
@@ -649,6 +646,14 @@ internal class IptvStore(private val context: Context) {
 
             val keptPrograms = if (matchedEpgIds.isEmpty()) emptyList()
             else rawPrograms.filter { it.channelId in matchedEpgIds }
+
+            if (keptPrograms.isEmpty() && epgWarning == null) {
+                epgWarning = when {
+                    discoveredEpgUrls.isEmpty() -> "No XMLTV guide found. Add a guide URL or file."
+                    rawPrograms.isEmpty() -> "No valid XMLTV programmes found within seven days of today."
+                    else -> "No XMLTV programmes matched the playlist channel IDs or names."
+                }
+            }
 
             var minStart = Long.MAX_VALUE
             var maxEnd = 0L

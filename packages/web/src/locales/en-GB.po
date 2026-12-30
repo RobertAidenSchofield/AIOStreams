@@ -2806,6 +2806,10 @@ msgstr "Keep in step by changing speed"
 msgid "Keep on disk"
 msgstr "Keep on disk"
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Keep saved guide"
+msgstr "Keep saved guide"
+
 #: src/features/party/in-party.tsx
 msgid "Keeping in step"
 msgstr "Keeping in step"
@@ -2897,6 +2901,10 @@ msgstr "Leave {from} to add {adding}?"
 #: src/app.tsx
 msgid "Leave {from} to open this on {target}?"
 msgstr "Leave {from} to open this on {target}?"
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Leave blank to keep saved guide"
+msgstr "Leave blank to keep saved guide"
 
 #: src/app/live-tv/_components/native-sources.tsx
 msgid "Leave blank to keep saved password"
@@ -6847,6 +6855,10 @@ msgstr "Use {name}"
 #: src/app/settings/subtitles.tsx
 msgid "Use another font"
 msgstr "Use another font"
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Use automatic guide instead"
+msgstr "Use automatic guide instead"
 
 #: src/app/sign-in/page.tsx
 msgid "Use Quick Connect, or the configuration’s password."

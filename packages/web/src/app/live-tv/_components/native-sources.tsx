@@ -28,6 +28,8 @@ interface Draft {
   name: string;
   m3uUrl: string;
   epgUrl: string;
+  hasSavedGuide?: boolean;
+  clearEpg?: boolean;
   server: string;
   username: string;
   password: string;
@@ -84,6 +86,7 @@ export function NativeSourcesPanel({
       name: s.name,
       m3uUrl: '',
       epgUrl: '',
+      hasSavedGuide: s.hasEpgUrl,
       server: s.server,
       username: s.username,
       password: '',
@@ -114,6 +117,7 @@ export function NativeSourcesPanel({
         name: draft.name.trim(),
         m3uUrl: draft.m3uUrl.trim(),
         epgUrl: draft.epgUrl.trim(),
+        clearEpg: !!draft.clearEpg && !draft.epgUrl.trim(),
         server: draft.server.trim(),
         username: draft.username.trim(),
         password: draft.password,
@@ -124,9 +128,11 @@ export function NativeSourcesPanel({
         refresh: true,
       });
       await invalidateNativeIptv(queryClient);
-      toast.success(
-        t`Imported ${ph({ channelCount: saved.channelCount })} channels (${ph({ programCount: saved.programCount })} programmes)`
-      );
+      if (saved.lastError) toast.warning(saved.lastError);
+      else
+        toast.success(
+          t`Imported ${ph({ channelCount: saved.channelCount })} channels (${ph({ programCount: saved.programCount })} programmes)`
+        );
       setDraft(null);
       onSynced?.();
     } catch (err) {
@@ -139,9 +145,13 @@ export function NativeSourcesPanel({
   const refresh = async (id?: string) => {
     setBusyId(id ?? 'all');
     try {
-      await nativeRefreshSource(profileKey, id);
+      const result = await nativeRefreshSource(profileKey, id);
       await invalidateNativeIptv(queryClient);
-      toast.success(t`IPTV guide refreshed`);
+      const warning = (Array.isArray(result) ? result : [result]).find(
+        (source) => source.lastError
+      );
+      if (warning) toast.warning(warning.lastError);
+      else toast.success(t`IPTV guide refreshed`);
       onSynced?.();
     } catch (err) {
       toast.error((err as Error).message || t`Refresh failed`);
@@ -185,7 +195,9 @@ export function NativeSourcesPanel({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {onBack && <BarButton onClick={onBack}>{t`Back to Live TV`}</BarButton>}
+          {onBack && (
+            <BarButton onClick={onBack}>{t`Back to Live TV`}</BarButton>
+          )}
           {list.length > 0 && !draft && (
             <BarButton
               disabled={busyId !== null}
@@ -279,7 +291,11 @@ export function NativeSourcesPanel({
               <div className="space-y-2">
                 <TextInput
                   label={t`XMLTV guide URL or file (optional)`}
-                  placeholder={t`Auto-discovered from playlist url-tvg if blank`}
+                  placeholder={
+                    draft.hasSavedGuide && !draft.clearEpg
+                      ? t`Leave blank to keep saved guide`
+                      : t`Auto-discovered from playlist url-tvg if blank`
+                  }
                   value={draft.epgUrl}
                   onValueChange={(epgUrl) => setDraft({ ...draft, epgUrl })}
                 />
@@ -326,11 +342,26 @@ export function NativeSourcesPanel({
               />
               <TextInput
                 label={t`Custom XMLTV URL (optional)`}
-                placeholder={t`Uses Xtream xmltv.php automatically if blank`}
+                placeholder={
+                  draft.hasSavedGuide && !draft.clearEpg
+                    ? t`Leave blank to keep saved guide`
+                    : t`Uses Xtream xmltv.php automatically if blank`
+                }
                 value={draft.epgUrl}
                 onValueChange={(epgUrl) => setDraft({ ...draft, epgUrl })}
               />
             </>
+          )}
+
+          {draft.hasSavedGuide && !draft.epgUrl.trim() && (
+            <BarButton
+              aria-pressed={!!draft.clearEpg}
+              onClick={() => setDraft({ ...draft, clearEpg: !draft.clearEpg })}
+            >
+              {draft.clearEpg
+                ? t`Keep saved guide`
+                : t`Use automatic guide instead`}
+            </BarButton>
           )}
 
           <div className="grid gap-3 sm:grid-cols-3">
@@ -343,7 +374,9 @@ export function NativeSourcesPanel({
             <Select
               label={t`Max Multiview streams`}
               value={String(draft.maxStreams)}
-              onValueChange={(v) => setDraft({ ...draft, maxStreams: Number(v) })}
+              onValueChange={(v) =>
+                setDraft({ ...draft, maxStreams: Number(v) })
+              }
               options={[1, 2, 3, 4].map((n) => ({
                 value: String(n),
                 label: String(n),
