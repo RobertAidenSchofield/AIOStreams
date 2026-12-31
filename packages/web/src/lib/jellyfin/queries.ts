@@ -21,11 +21,11 @@ import type {
 } from './types';
 import {
   hasNativeIptv,
-  isLocalIptvId,
-  nativeItem,
   profileKeyOf,
   useNativeGuideInfo,
 } from '@/lib/iptv/native';
+import { isNativeItemId, mergeLiveTvView } from '@/lib/live-tv/catalog';
+import { buildLiveTvCatalog } from '@/lib/live-tv/adapters';
 
 export const PAGE = 60;
 /** Within most catalogs' own page, so the first answer waits on one upstream page. */
@@ -81,35 +81,13 @@ export function useLiveTvView() {
   const profileKey = profileKeyOf(client.base, user.Id);
   const server = useQuery({ ...useViewsOptions(), select: liveTvView });
   const native = useNativeGuideInfo(profileKey);
-  const data = React.useMemo(() => {
-    const srv = server.data ?? null;
-    const nat = native.data;
-    if (!hasNativeIptv() || !nat || nat.totalChannels <= 0) return srv;
-    if (!srv) {
-      return {
-        Id: 'local-iptv-view',
-        Name: 'Live TV',
-        CollectionType: 'livetv',
-        aiostreams: {
-          guide: nat.hasGuide,
-          groups: true,
-          localIptv: true,
-        },
-      } as BaseItemDto;
-    }
-    const srvExt = (
-      srv as { aiostreams?: { guide?: boolean; groups?: boolean } }
-    ).aiostreams;
-    return {
-      ...srv,
-      aiostreams: {
-        ...srvExt,
-        guide: srvExt?.guide === true || nat.hasGuide,
-        groups: true,
-        localIptv: true,
-      },
-    } as BaseItemDto;
-  }, [server.data, native.data]);
+  const data = React.useMemo(
+    () =>
+      hasNativeIptv()
+        ? mergeLiveTvView(server.data, native.data)
+        : (server.data ?? null),
+    [server.data, native.data]
+  );
 
   return {
     ...server,
@@ -484,7 +462,9 @@ export async function requestItem(
   itemId: string,
   signal?: AbortSignal
 ): Promise<BaseItemDto> {
-  if (isLocalIptvId(itemId)) return nativeItem(itemId);
+  if (isNativeItemId(itemId)) {
+    return buildLiveTvCatalog(client, userId).loadItem(itemId, signal);
+  }
   const { Items } = await client.get<BaseItemDtoQueryResult>(
     '/Items',
     { userId, Ids: itemId, Fields: DETAIL_FIELDS },

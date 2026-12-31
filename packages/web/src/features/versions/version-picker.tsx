@@ -35,7 +35,7 @@ import { type Unaired, UnairedQuestion } from './unaired-question';
 import { ExternalPrompt } from './external-prompt';
 import { useArtBackground } from '@/lib/artwork/background';
 import { ArtWash } from '@/components/shell/art-wash';
-import { isLocalIptvId, localSourceId } from '@/lib/iptv/native';
+import { resolvePlaybackSourceId } from '@/lib/live-tv/catalog';
 
 interface PickerValue {
   /** Lists the item's versions; nothing is resolved until this is called. */
@@ -189,9 +189,7 @@ export function VersionPickerProvider({
         chosenPlayer().kind !== 'link' &&
         party.state()?.status !== 'live'
       ) {
-        const directId = isLocalIptvId(item.Id)
-          ? localSourceId(item.Id!)
-          : (last?.id ?? '');
+        const directId = resolvePlaybackSourceId(item.Id, last?.id ?? '');
         navigate(to.play(item.Id!, directId, startMs, playlist), {
           replace,
         });

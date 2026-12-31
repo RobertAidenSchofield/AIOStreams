@@ -12,23 +12,19 @@ import { storage, storedMap } from '@/lib/storage';
 import type { BaseItemDto, BaseItemDtoQueryResult } from '@/lib/jellyfin/types';
 import { createLive, useLive } from '@/lib/live-value';
 import { settings, useSetting } from '@/lib/settings';
-import { lacksDetails } from '@/lib/format';
+import { nativeGroups } from '@/lib/iptv/native';
 import {
-  hasNativeIptv,
-  isLocalGroupId,
-  isLocalIptvId,
-  nativeChannelByNumber,
-  nativeChannels,
-  nativeGroups,
-  nativeGuideInfo,
-  nativePrograms,
-  profileKeyOf,
-} from '@/lib/iptv/native';
+  CATALOG_ALL,
+  CATALOG_FAVOURITES,
+  CATALOG_RECENT,
+  hasRemoteLiveTvView,
+} from '@/lib/live-tv/catalog';
+import { useLiveTvCatalog } from '@/lib/live-tv/adapters';
 
 /** Groups of the app's own, before the server's. */
-export const FAVOURITES = 'favourites';
-export const RECENT = 'recent';
-export const ALL = 'all';
+export const FAVOURITES = CATALOG_FAVOURITES;
+export const RECENT = CATALOG_RECENT;
+export const ALL = CATALOG_ALL;
 
 export interface ChannelGroup {
   id: string;
@@ -152,10 +148,9 @@ export function useChannelGroups(): {
   groups: ChannelGroup[];
   isLoading: boolean;
 } {
-  const { client, user } = useSession();
-  const profileKey = profileKeyOf(client.base, user.Id);
+  const { profileKey, nativeEnabled } = useLiveTvCatalog();
   const view = useLiveTvView();
-  const serverHasView = !!view.data && view.data.Id !== 'local-iptv-view';
+  const serverHasView = hasRemoteLiveTvView(view.data);
   // Elsewhere the view's genres are its programmes', which channels aren't listed by.
   const grouped =
     serverHasView &&
@@ -165,7 +160,7 @@ export function useChannelGroups(): {
   const localGroups = useQuery({
     queryKey: ['native-iptv', profileKey, 'groups'],
     queryFn: () => nativeGroups(profileKey),
-    enabled: hasNativeIptv(),
+    enabled: nativeEnabled,
     staleTime: 2 * 60_000,
   });
   const favourites = useChannelPages(FAVOURITES, { pageSize: 1 });
@@ -193,7 +188,7 @@ export function useChannelGroups(): {
     isLoading:
       view.isLoading ||
       genres.isLoading ||
-      (hasNativeIptv() && localGroups.isLoading) ||
+      (nativeEnabled && localGroups.isLoading) ||
       recent.isLoading,
   };
 }
@@ -202,10 +197,10 @@ export function useChannelPages(
   group: string,
   opts: { pageSize?: number; enabled?: boolean; query?: string } = {}
 ) {
-  const { client, user } = useSession();
-  const profileKey = profileKeyOf(client.base, user.Id);
+  const { user } = useSession();
+  const { catalog, nativeEnabled } = useLiveTvCatalog();
   const view = useLiveTvView();
-  const hasServerChannels = !!view.data && view.data.Id !== 'local-iptv-view';
+  const hasServerChannels = hasRemoteLiveTvView(view.data);
   const pageSize = opts.pageSize ?? CHANNEL_PAGE;
   const recent = group === RECENT ? recentChannels(user.Id!) : null;
   const search = opts.query?.trim() || undefined;
@@ -217,103 +212,20 @@ export function useChannelPages(
       pageSize,
       search,
       recent?.join(),
-      hasNativeIptv() ? 'native' : 'srv',
+      nativeEnabled ? 'native' : 'srv',
       hasServerChannels ? 'with-srv' : 'no-srv',
     ],
     initialPageParam: 0,
-    queryFn: async ({ pageParam, signal }) => {
-      if (recent) {
-        const localIds = recent.filter(isLocalIptvId);
-        const serverIds = recent.filter((id) => !isLocalIptvId(id));
-        const [localFound, serverFound] = await Promise.all([
-          localIds.length && hasNativeIptv()
-            ? nativeChannels({ profileKey, ids: localIds })
-            : Promise.resolve({ Items: [] }),
-          serverIds.length && hasServerChannels
-            ? client.get<BaseItemDtoQueryResult>(
-                '/Items',
-                { userId: user.Id, Ids: serverIds.join(',') },
-                signal
-              )
-            : Promise.resolve({ Items: [] }),
-        ]);
-        const byId = new Map<string, BaseItemDto>();
-        for (const c of [
-          ...(localFound.Items ?? []),
-          ...(serverFound.Items ?? []),
-        ]) {
-          if (c?.Id && c.Type === 'TvChannel' && !lacksDetails(c))
-            byId.set(c.Id, c);
-        }
-        const items = recent
-          .map((id) => byId.get(id))
-          .filter((c): c is BaseItemDto => !!c);
-        return { Items: items, TotalRecordCount: items.length };
-      }
-
-      if (isLocalGroupId(group)) {
-        return nativeChannels({
-          profileKey,
-          group,
-          query: search,
-          offset: pageParam,
-          limit: pageSize,
-        });
-      }
-
-      const fetchServer = (startIndex: number, limit: number) =>
-        client.get<BaseItemDtoQueryResult>(
-          '/LiveTv/Channels',
-          {
-            userId: user.Id,
-            StartIndex: startIndex,
-            Limit: limit,
-            IsFavorite: group === FAVOURITES || undefined,
-            GenreIds: group === FAVOURITES || group === ALL ? undefined : group,
-            AddCurrentProgram: true,
-            EnableTotalRecordCount: true,
-          },
-          signal
-        );
-
-      if (hasNativeIptv() && (group === ALL || group === FAVOURITES)) {
-        const local = await nativeChannels({
-          profileKey,
-          favorites: group === FAVOURITES,
-          query: search,
-          offset: pageParam,
-          limit: pageSize,
-        });
-        const localItems = local.Items ?? [];
-        const localTotal = local.TotalRecordCount ?? localItems.length;
-        if (!hasServerChannels) {
-          return { Items: localItems, TotalRecordCount: localTotal };
-        }
-        if (localItems.length >= pageSize) {
-          const probe = await fetchServer(0, 1).catch(() => ({
-            Items: [],
-            TotalRecordCount: 0,
-          }));
-          return {
-            Items: localItems,
-            TotalRecordCount: localTotal + (probe.TotalRecordCount ?? 0),
-          };
-        }
-        const serverStart = Math.max(0, pageParam - localTotal);
-        const serverNeed = pageSize - localItems.length;
-        const srv = await fetchServer(serverStart, serverNeed).catch(() => ({
-          Items: [],
-          TotalRecordCount: 0,
-        }));
-        return {
-          Items: [...localItems, ...(srv.Items ?? [])],
-          TotalRecordCount: localTotal + (srv.TotalRecordCount ?? 0),
-        };
-      }
-
-      if (!hasServerChannels) return { Items: [], TotalRecordCount: 0 };
-      return fetchServer(pageParam, pageSize);
-    },
+    queryFn: ({ pageParam, signal }) =>
+      catalog.loadChannelPage({
+        group,
+        offset: pageParam,
+        limit: pageSize,
+        query: search,
+        recentIds: recent ?? undefined,
+        hasServerChannels,
+        signal,
+      }),
     getNextPageParam: (last, pages) => {
       const loaded = pages.reduce((n, p) => n + (p.Items?.length ?? 0), 0);
       return last.Items?.length && loaded < (last.TotalRecordCount ?? 0)
@@ -327,26 +239,10 @@ export function useChannelPages(
 
 /** Finds a channel by its number in the whole lineup, which a group shows only part of. */
 export function useChannelByNumber() {
-  const { client, user } = useSession();
-  const profileKey = profileKeyOf(client.base, user.Id);
+  const { catalog } = useLiveTvCatalog();
   return React.useCallback(
-    async (number: string) => {
-      if (hasNativeIptv()) {
-        const local = await nativeChannelByNumber(profileKey, number).catch(
-          () => undefined
-        );
-        if (local) return local;
-      }
-      const found = await client.get<BaseItemDtoQueryResult>('/Items', {
-        userId: user.Id,
-        SearchTerm: number,
-        Recursive: true,
-        IncludeItemTypes: 'TvChannel',
-        Limit: 1,
-      });
-      return found.Items?.find((c) => c.ChannelNumber === number);
-    },
-    [client, user.Id, profileKey]
+    (number: string) => catalog.findChannelByNumber(number),
+    [catalog]
   );
 }
 
@@ -357,36 +253,12 @@ export const caughtUp = (p: BaseItemDto | undefined) =>
 
 /** The days the guide covers (merging native device EPG and server guide). */
 export function useGuideRange() {
-  const { client, user } = useSession();
-  const profileKey = profileKeyOf(client.base, user.Id);
+  const { catalog, nativeEnabled } = useLiveTvCatalog();
   const view = useLiveTvView();
-  const hasServer = !!view.data && view.data.Id !== 'local-iptv-view';
+  const hasServer = hasRemoteLiveTvView(view.data);
   return useQuery({
-    queryKey: [...useKey(), 'live-guide-range', hasNativeIptv(), hasServer],
-    queryFn: async () => {
-      const [local, server] = await Promise.all([
-        hasNativeIptv()
-          ? nativeGuideInfo(profileKey).catch(() => null)
-          : Promise.resolve(null),
-        hasServer
-          ? client
-              .get<{ StartDate?: string; EndDate?: string }>('/LiveTv/GuideInfo')
-              .catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      const starts = [
-        local?.hasGuide ? local.startMs : NaN,
-        server?.StartDate ? Date.parse(server.StartDate) : NaN,
-      ].filter((n) => Number.isFinite(n));
-      const ends = [
-        local?.hasGuide ? local.endMs : NaN,
-        server?.EndDate ? Date.parse(server.EndDate) : NaN,
-      ].filter((n) => Number.isFinite(n));
-      return {
-        from: starts.length ? Math.min(...starts) : NaN,
-        to: ends.length ? Math.max(...ends) : NaN,
-      };
-    },
+    queryKey: [...useKey(), 'live-guide-range', nativeEnabled, hasServer],
+    queryFn: () => catalog.loadGuideRange(hasServer),
     staleTime: 60 * 60_000,
   });
 }
@@ -415,7 +287,7 @@ export function useSchedules(
   batches: string[][],
   opts: { from?: number; to?: number; enabled?: boolean } = {}
 ): Map<string, BaseItemDto[]> {
-  const { client, user } = useSession();
+  const { catalog } = useLiveTvCatalog();
   const key = useKey();
   const from =
     opts.from ?? Math.floor(Date.now() / WINDOW_STEP_MS) * WINDOW_STEP_MS;
@@ -423,28 +295,7 @@ export function useSchedules(
   return useQueries({
     queries: batches.map((ids) => ({
       queryKey: [...key, 'live-schedules', ids.join(), from, to],
-      queryFn: async (): Promise<BaseItemDtoQueryResult> => {
-        const localIds = ids.filter(isLocalIptvId);
-        const serverIds = ids.filter((id) => !isLocalIptvId(id));
-        const [localRes, serverRes] = await Promise.all([
-          localIds.length && hasNativeIptv()
-            ? nativePrograms(localIds, from, to)
-            : Promise.resolve<BaseItemDtoQueryResult>({ Items: [] }),
-          serverIds.length
-            ? client.post<BaseItemDtoQueryResult>('/LiveTv/Programs', {
-                UserId: user.Id,
-                ChannelIds: serverIds,
-                MinEndDate: new Date(from).toISOString(),
-                MaxStartDate: new Date(to).toISOString(),
-                SortBy: ['StartDate'],
-                Fields: ['Overview', 'Genres'],
-              })
-            : Promise.resolve<BaseItemDtoQueryResult>({ Items: [] }),
-        ]);
-        return {
-          Items: [...(localRes.Items ?? []), ...(serverRes.Items ?? [])],
-        };
-      },
+      queryFn: () => catalog.loadSchedules(ids, from, to),
       enabled: (opts.enabled ?? true) && ids.length > 0,
       placeholderData: keepPreviousData,
       staleTime: 10 * 60_000,

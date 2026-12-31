@@ -18,7 +18,7 @@ import {
 import { party } from '@/lib/party/party';
 import { lastVersions } from '@/lib/playback/sources';
 import { zapTo } from '@/lib/playback/session';
-import { isLocalIptvId, localSourceId } from '@/lib/iptv/native';
+import { resolvePlaybackSourceId } from '@/lib/live-tv/catalog';
 import type { PlayerController } from '@/lib/playback/controller';
 import type { BaseItemDto } from '@/lib/jellyfin/types';
 import { ChannelList, useRowSchedules } from '@/features/live-tv/channel-list';
@@ -29,9 +29,7 @@ let previousChannel: string | null = null;
 function zap(from: string, to: string) {
   previousChannel = from;
   rememberChannel(to);
-  const sourceId = isLocalIptvId(to)
-    ? localSourceId(to)
-    : (lastVersions.get(to)?.id ?? '');
+  const sourceId = resolvePlaybackSourceId(to, lastVersions.get(to)?.id ?? '');
   zapTo({ itemId: to, sourceId, startMs: 0 });
 }
 
@@ -99,7 +97,11 @@ export function useLiveChannel(
   return {
     ...zapping,
     fromStart: (programme) =>
-      zapTo({ itemId: programme.Id!, sourceId: '', startMs: 0 }),
+      zapTo({
+        itemId: programme.Id!,
+        sourceId: resolvePlaybackSourceId(programme.Id),
+        startMs: 0,
+      }),
     programme:
       airingAt(programmes, now) ??
       (item.CurrentProgram && airingAt([item.CurrentProgram], now)),

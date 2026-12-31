@@ -3,11 +3,8 @@ import { useSession } from './session';
 import { useFeature } from './server-info';
 import type { BaseItemDto, BaseItemDtoQueryResult } from './types';
 import { useKey } from './queries';
-import {
-  invalidateNativeIptv,
-  isLocalIptvId,
-  nativeToggleFavorite,
-} from '@/lib/iptv/native';
+import { invalidateNativeIptv } from '@/lib/iptv/native';
+import { useLiveTvCatalog } from '@/lib/live-tv/adapters';
 
 /** Watch-state edits change every list, so each one refreshes them all. */
 export function useRefreshAll() {
@@ -145,21 +142,14 @@ export const offersFavourite = (type: BaseItemDto['Type'], favorite: boolean) =>
   favorite || type === 'Movie' || type === 'Series' || type === 'TvChannel';
 
 export function useSetFavorite() {
-  const { client, user } = useSession();
+  const { catalog } = useLiveTvCatalog();
   const queryClient = useQueryClient();
   const refresh = useRefreshEdited();
   return useMutation({
-    mutationFn: async (v: { itemId: string; favorite: boolean }) => {
-      if (isLocalIptvId(v.itemId)) {
-        return nativeToggleFavorite(v.itemId);
-      }
-      const path = `/UserFavoriteItems/${v.itemId}`;
-      return v.favorite
-        ? client.post(path, undefined, { userId: user.Id })
-        : client.delete(path, { userId: user.Id });
-    },
-    onSettled: (_data, _error, v) => {
-      if (isLocalIptvId(v.itemId)) void invalidateNativeIptv(queryClient);
+    mutationFn: (v: { itemId: string; favorite: boolean }) =>
+      catalog.setFavorite(v.itemId, v.favorite),
+    onSettled: (data, _error, v) => {
+      if (data?.native) void invalidateNativeIptv(queryClient);
       return refresh(v.itemId);
     },
   });

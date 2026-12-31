@@ -20,7 +20,7 @@ import type {
 } from './types';
 import { useKey } from './queries';
 import { useServerInfo } from './server-info';
-import { isLocalIptvId, nativePlaybackInfo } from '@/lib/iptv/native';
+import { buildLiveTvCatalog } from '@/lib/live-tv/adapters';
 
 /** The quality cap, where the user may have the server convert. */
 export function useMaxBitrate(): number | undefined {
@@ -68,50 +68,51 @@ export async function requestPlaybackInfo(
     addonSubtitles?: boolean;
   } = {}
 ): Promise<PlaybackInfoResponse> {
-  if (isLocalIptvId(itemId)) {
-    const info = await nativePlaybackInfo(itemId);
+  return buildLiveTvCatalog(client, userId).loadPlaybackInfo(itemId, async () => {
+    const support = opts.support ?? playerSupport();
+    const listed =
+      !opts.sourceId && !opts.full && opts.purpose !== 'download'
+        ? { MediaSourceFields: LISTED_FIELDS.join(',') }
+        : {};
+    const addonSubtitles = opts.addonSubtitles ?? opts.purpose === 'download';
+    const ask = (extra?: object) =>
+      client.post<PlaybackInfoResponse>(
+        `/Items/${itemId}/PlaybackInfo`,
+        {
+          ...extra,
+          UserId: userId,
+          DeviceProfile: opts.profile ?? deviceProfile(opts.maxBitrate),
+          ...(opts.maxBitrate && { MaxStreamingBitrate: opts.maxBitrate }),
+          ...(opts.sourceId
+            ? { MediaSourceId: opts.sourceId }
+            : !opts.kept && { Fresh: true }),
+          ...(!addonSubtitles && { SkipSubtitles: true }),
+          ...(opts.refresh && { Refresh: true }),
+          AllVersions: true,
+          ...(support.headers && { EnableRequiredHttpHeaders: true }),
+          ...(support.youtube && { EnableYouTube: true }),
+          ...(support.torrent && { EnableTorrents: true }),
+          ...(support.usenet && { EnableUsenet: true }),
+        },
+        { userId, ...listed },
+        opts.purpose
+      );
+    let info = await ask();
+    // A server that converts weighs a file by the sound named, else it can skip
+    // the check; subtitles are the player's own to draw.
+    const named = opts.sourceId
+      ? info.MediaSources?.find((s) => s.Id === opts.sourceId)
+      : undefined;
+    if (named?.SupportsTranscoding && named.DefaultAudioStreamIndex != null)
+      info = await ask({
+        AudioStreamIndex: named.DefaultAudioStreamIndex,
+        SubtitleStreamIndex: -1,
+      });
     return { ...info, MediaSources: info.MediaSources?.map(withOwnId) };
-  }
-  const support = opts.support ?? playerSupport();
-  const listed =
-    !opts.sourceId && !opts.full && opts.purpose !== 'download'
-      ? { MediaSourceFields: LISTED_FIELDS.join(',') }
-      : {};
-  const addonSubtitles = opts.addonSubtitles ?? opts.purpose === 'download';
-  const ask = (extra?: object) =>
-    client.post<PlaybackInfoResponse>(
-      `/Items/${itemId}/PlaybackInfo`,
-      {
-        ...extra,
-        UserId: userId,
-        DeviceProfile: opts.profile ?? deviceProfile(opts.maxBitrate),
-        ...(opts.maxBitrate && { MaxStreamingBitrate: opts.maxBitrate }),
-        ...(opts.sourceId
-          ? { MediaSourceId: opts.sourceId }
-          : !opts.kept && { Fresh: true }),
-        ...(!addonSubtitles && { SkipSubtitles: true }),
-        ...(opts.refresh && { Refresh: true }),
-        AllVersions: true,
-        ...(support.headers && { EnableRequiredHttpHeaders: true }),
-        ...(support.youtube && { EnableYouTube: true }),
-        ...(support.torrent && { EnableTorrents: true }),
-        ...(support.usenet && { EnableUsenet: true }),
-      },
-      { userId, ...listed },
-      opts.purpose
-    );
-  let info = await ask();
-  // A server that converts weighs a file by the sound named, else it can skip
-  // the check; subtitles are the player's own to draw.
-  const named = opts.sourceId
-    ? info.MediaSources?.find((s) => s.Id === opts.sourceId)
-    : undefined;
-  if (named?.SupportsTranscoding && named.DefaultAudioStreamIndex != null)
-    info = await ask({
-      AudioStreamIndex: named.DefaultAudioStreamIndex,
-      SubtitleStreamIndex: -1,
-    });
-  return { ...info, MediaSources: info.MediaSources?.map(withOwnId) };
+  }).then((info) => ({
+    ...info,
+    MediaSources: info.MediaSources?.map(withOwnId),
+  }));
 }
 
 function usePlaybackInfoRequest() {

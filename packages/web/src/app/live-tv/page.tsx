@@ -74,12 +74,11 @@ import { Guide, GuidePlaceholder, programmeAt } from './_components/guide';
 import { NativeSourcesPanel } from './_components/native-sources';
 import {
   hasNativeIptv,
-  isLocalIptvId,
-  localSourceId,
-  profileKeyOf,
   useNativeIptvUpdates,
   useNativeSources,
 } from '@/lib/iptv/native';
+import { resolvePlaybackSourceId } from '@/lib/live-tv/catalog';
+import { useLiveTvCatalog } from '@/lib/live-tv/adapters';
 
 const SportsHub = React.lazy(() => import('./_components/sports-hub'));
 const WIDE = '(min-width: 1024px)';
@@ -145,8 +144,7 @@ export function LiveTvPage({
   view?: string;
 }) {
   const queryClient = useQueryClient();
-  const { client, user } = useSession();
-  const profileKey = profileKeyOf(client.base, user.Id);
+  const { profileKey } = useLiveTvCatalog();
   useNativeIptvUpdates(queryClient);
   const nativeSources = useNativeSources(profileKey);
   const [hub, setHub] = React.useState<'scores' | 'choose' | null>(null);
@@ -307,9 +305,10 @@ export function LiveTvPage({
   const shownProgrammes = shown ? schedules.get(shown.Id!) : undefined;
 
   const play = (channel: BaseItemDto) => {
-    const sourceId = isLocalIptvId(channel.Id)
-      ? localSourceId(channel.Id!)
-      : (lastVersions.get(channel.Id!)?.id ?? '');
+    const sourceId = resolvePlaybackSourceId(
+      channel.Id,
+      lastVersions.get(channel.Id!)?.id ?? ''
+    );
     if (canPreview() && (!guide || wide))
       playDocked({
         itemId: channel.Id!,
@@ -368,9 +367,7 @@ export function LiveTvPage({
     numbers.type(e.key);
   };
   const fromStart = (programme: BaseItemDto) => {
-    const sourceId = isLocalIptvId(programme.Id)
-      ? localSourceId(programme.Id!)
-      : '';
+    const sourceId = resolvePlaybackSourceId(programme.Id);
     if (canPreview() && (!guide || wide))
       playDocked({ itemId: programme.Id!, sourceId, startMs: 0 });
     else picker.play(programme);
