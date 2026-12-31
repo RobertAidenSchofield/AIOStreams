@@ -252,6 +252,7 @@ export type ShellMessage =
       uri?: string;
       error?: string;
     }
+  | { type: 'iptv-updated' }
   | {
       type: 'multiview-state';
       active: boolean;

@@ -1,6 +1,7 @@
 import { t } from '@lingui/core/macro';
 import { Trans } from '@lingui/react/macro';
 import React from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { cn } from '@aiostreams/ui/core/styling';
 import { useMediaQuery } from '@aiostreams/ui/hooks/media-query';
 import { Skeleton } from '@aiostreams/ui/skeleton';
@@ -71,7 +72,14 @@ import {
 } from './_components/channel-details';
 import { Guide, GuidePlaceholder, programmeAt } from './_components/guide';
 import { NativeSourcesPanel } from './_components/native-sources';
-import { hasNativeIptv, isLocalIptvId, localSourceId } from '@/lib/iptv/native';
+import {
+  hasNativeIptv,
+  isLocalIptvId,
+  localSourceId,
+  profileKeyOf,
+  useNativeIptvUpdates,
+  useNativeSources,
+} from '@/lib/iptv/native';
 
 const SportsHub = React.lazy(() => import('./_components/sports-hub'));
 const WIDE = '(min-width: 1024px)';
@@ -136,6 +144,11 @@ export function LiveTvPage({
   group?: string;
   view?: string;
 }) {
+  const queryClient = useQueryClient();
+  const { client, user } = useSession();
+  const profileKey = profileKeyOf(client.base, user.Id);
+  useNativeIptvUpdates(queryClient);
+  const nativeSources = useNativeSources(profileKey);
   const [hub, setHub] = React.useState<'scores' | 'choose' | null>(null);
   const [sourcesOpen, setSourcesOpen] = React.useState(false);
   const view = useLiveTvView();
@@ -687,6 +700,14 @@ export function LiveTvPage({
     )
   );
 
+  const guideWarning = React.useMemo(() => {
+    if (!hasNativeIptv() || hasGuide) return null;
+    const withError = (nativeSources.data ?? []).find(
+      (s) => s.enabled && s.lastError
+    );
+    return withError?.lastError ?? null;
+  }, [hasGuide, nativeSources.data]);
+
   return (
     <div
       ref={root}
@@ -697,6 +718,14 @@ export function LiveTvPage({
     >
       {numberShown}
       {header}
+      {guideWarning && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+          <span className="min-w-0 flex-1">{guideWarning}</span>
+          <BarButton onClick={() => setSourcesOpen(true)}>
+            {t`IPTV sources`}
+          </BarButton>
+        </div>
+      )}
       {!wide && docked && (
         <Preview playing onPress={expandPlayback} className="flex-none" />
       )}

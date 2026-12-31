@@ -1,8 +1,12 @@
 package io.github.viren070.aiostreams.iptv
 
+import java.io.BufferedInputStream
 import java.io.FilterInputStream
 import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.Reader
 import java.net.URI
+import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -10,6 +14,7 @@ import java.util.GregorianCalendar
 import java.util.Locale
 import java.util.TimeZone
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
 import org.xmlpull.v1.XmlPullParser as Xml
 
 internal data class M3uHeader(
@@ -63,13 +68,31 @@ internal fun isAllowedStreamUrl(value: String): Boolean = runCatching {
 }.getOrDefault(false)
 
 internal fun boundedStream(raw: InputStream, limit: Long): InputStream {
-    val buffered = raw.buffered()
-    buffered.mark(2)
+    val buffered = BufferedInputStream(raw, 32 * 1024)
+    buffered.mark(4)
     val b0 = buffered.read()
     val b1 = buffered.read()
+    val b2 = buffered.read()
+    val b3 = buffered.read()
     buffered.reset()
-    val gzip = b0 == 0x1f && b1 == 0x8b
-    return object : FilterInputStream(if (gzip) GZIPInputStream(buffered) else buffered) {
+    val unpacked: InputStream = when {
+        b0 == 0x1f && b1 == 0x8b -> GZIPInputStream(buffered, 32 * 1024)
+        b0 == 0x50 && b1 == 0x4b && b2 == 0x03 && b3 == 0x04 -> {
+            val zip = ZipInputStream(buffered)
+            var found = false
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (!entry.isDirectory && (entry.name.endsWith(".xml", ignoreCase = true) || entry.name.endsWith(".xmltv", ignoreCase = true) || !entry.name.contains('/'))) {
+                    found = true
+                    break
+                }
+            }
+            if (!found) error("ZIP archive contains no readable XMLTV file")
+            zip
+        }
+        else -> buffered
+    }
+    return object : FilterInputStream(unpacked) {
         private var left = limit
         override fun read(): Int = super.read().also {
             if (it >= 0) {
@@ -87,6 +110,187 @@ internal fun boundedStream(raw: InputStream, limit: Long): InputStream {
     }
 }
 
+/**
+ * Streaming XML sanitizer for real-world IPTV XMLTV feeds:
+ * - Skips UTF-8 BOM and stray leading bytes before `<`
+ * - Replaces illegal XML 1.0 control characters with spaces
+ * - Fixes unescaped bare `&` and common HTML named entities (`&nbsp;`, `&rsquo;`, etc.)
+ *   that otherwise crash Android's `KXmlParser.nextToken()` mid-guide.
+ */
+private class SanitizingXmlReader(private val source: Reader) : Reader() {
+    private val inBuf = CharArray(16 * 1024)
+    private var inPos = 0
+    private var inLen = 0
+    private var eof = false
+    private var started = false
+    private var pushback = -1
+    private val pending = StringBuilder(32)
+    private var pendingPos = 0
+
+    private fun nextChar(): Int {
+        if (pushback >= 0) {
+            val c = pushback
+            pushback = -1
+            return c
+        }
+        if (inPos >= inLen) {
+            if (eof) return -1
+            val n = source.read(inBuf)
+            if (n <= 0) {
+                eof = true
+                return -1
+            }
+            inPos = 0
+            inLen = n
+        }
+        return inBuf[inPos++].code
+    }
+
+    private fun peekPending(): Int =
+        if (pendingPos < pending.length) pending[pendingPos++].code else -1
+
+    private fun queue(text: String) {
+        pending.setLength(0)
+        pendingPos = 0
+        pending.append(text)
+    }
+
+    override fun read(cbuf: CharArray, off: Int, len: Int): Int {
+        if (len <= 0) return 0
+        var written = 0
+        while (written < len) {
+            val p = peekPending()
+            if (p >= 0) {
+                cbuf[off + written++] = p.toChar()
+                continue
+            }
+            val ch = nextChar()
+            if (ch < 0) return if (written == 0) -1 else written
+            if (!started) {
+                // Skip BOM, whitespace, or accidental non-XML preamble before the first `<`.
+                if (ch == 0xFEFF || ch != '<'.code) continue
+                started = true
+            }
+            if (ch == '&'.code) {
+                val ent = StringBuilder(12)
+                var closed = false
+                while (ent.length < 12) {
+                    val c = nextChar()
+                    if (c < 0) break
+                    if (c == ';'.code) {
+                        closed = true
+                        break
+                    }
+                    val cc = c.toChar()
+                    if (cc.isLetterOrDigit() || cc == '#') {
+                        ent.append(cc)
+                    } else {
+                        pushback = c
+                        break
+                    }
+                }
+                val name = ent.toString()
+                val replacement = if (closed) resolveEntity(name) else null
+                if (replacement != null) {
+                    queue(replacement)
+                } else {
+                    // Escape bare `&` so KXmlParser does not abort on `Law & Order`.
+                    val sb = StringBuilder(name.length + 8).append("&amp;").append(name)
+                    if (closed) sb.append(';')
+                    queue(sb.toString())
+                }
+                continue
+            }
+            cbuf[off + written++] = sanitizeChar(ch)
+        }
+        return written
+    }
+
+    private fun sanitizeChar(ch: Int): Char = when {
+        ch == 0x09 || ch == 0x0A || ch == 0x0D -> ch.toChar()
+        ch < 0x20 || ch == 0xFFFE || ch == 0xFFFF -> ' '
+        else -> ch.toChar()
+    }
+
+    private fun resolveEntity(name: String): String? {
+        if (name.isEmpty()) return null
+        if (name in XML_BUILTINS) return "&$name;"
+        if (name.startsWith("#")) {
+            val code = if (name.length > 2 && (name[1] == 'x' || name[1] == 'X')) {
+                name.substring(2).toIntOrNull(16)
+            } else {
+                name.substring(1).toIntOrNull(10)
+            } ?: return null
+            if (code == 0x09 || code == 0x0A || code == 0x0D || (code >= 0x20 && code <= 0x10FFFF && code != 0xFFFE && code != 0xFFFF)) {
+                return "&$name;"
+            }
+            return " "
+        }
+        return HTML_ENTITIES[name.lowercase(Locale.US)]
+    }
+
+    override fun close() {
+        source.close()
+    }
+
+    private companion object {
+        val XML_BUILTINS = setOf("amp", "lt", "gt", "quot", "apos")
+        val HTML_ENTITIES = mapOf(
+            "nbsp" to " ",
+            "copy" to "©",
+            "reg" to "®",
+            "trade" to "™",
+            "ndash" to "–",
+            "mdash" to "—",
+            "lsquo" to "‘",
+            "rsquo" to "’",
+            "ldquo" to "“",
+            "rdquo" to "”",
+            "hellip" to "…",
+            "bull" to "•",
+            "middot" to "·",
+            "euro" to "€",
+            "pound" to "£",
+            "eacute" to "é",
+            "egrave" to "è",
+            "aacute" to "á",
+            "iacute" to "í",
+            "oacute" to "ó",
+            "uacute" to "ú",
+            "ntilde" to "ñ",
+            "uuml" to "ü",
+            "ouml" to "ö",
+            "auml" to "ä",
+            "ccedil" to "ç",
+        )
+    }
+}
+
+/** Derives an Xtream `xmltv.php` URL when a user adds an Xtream `get.php` M3U link without a guide URL. */
+internal fun deriveXtreamEpgFromM3u(m3uUrl: String): String? = runCatching {
+    val u = URI(m3uUrl)
+    val path = u.rawPath.orEmpty()
+    if (!path.endsWith("/get.php", ignoreCase = true) && !path.equals("/get.php", ignoreCase = true)) return null
+    val query = u.rawQuery.orEmpty()
+    if (query.isBlank()) return null
+    var user: String? = null
+    var pass: String? = null
+    for (part in query.split('&')) {
+        val idx = part.indexOf('=')
+        if (idx <= 0) continue
+        val k = part.substring(0, idx).lowercase(Locale.US)
+        val v = URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+        if (k == "username") user = v
+        else if (k == "password") pass = v
+    }
+    if (user.isNullOrBlank() || pass.isNullOrBlank()) return null
+    val basePath = path.replace(Regex("""/get\.php$""", RegexOption.IGNORE_CASE), "")
+    val port = if (u.port > 0) ":${u.port}" else ""
+    val encUser = java.net.URLEncoder.encode(user, "UTF-8")
+    val encPass = java.net.URLEncoder.encode(pass, "UTF-8")
+    "${u.scheme.lowercase(Locale.US)}://${u.host}$port$basePath/xmltv.php?username=$encUser&password=$encPass"
+}.getOrNull()
+
 private val ATTR_REGEX = Regex("""([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"',]+))""")
 
 private fun playlistAttributes(line: String) = ATTR_REGEX.findAll(line).associate { match ->
@@ -100,7 +304,7 @@ private val XTREAM_URL_REGEX = Regex("""^(https?://[^/]+)/(?:live/)?([^/]+)/([^/
 private val CATCHUP_TOKEN = Regex("""\$\{\(([be])\)([^{}]*)\}|\$?\{(utc|start|utcend|end|lutc|now|timestamp|duration|offset|[YmdHMS])(?::([^{}]*))?\}""")
 private val NOW_TOKEN = Regex("""\{lutc\}|\$\{(?:now|timestamp)\}""")
 private val NON_ALNUM = Regex("""[^\p{L}\p{N}]+""")
-private val XMLTV_TIME_REGEX = Regex("""^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*(?:([+-])(\d{2}):?(\d{2})|Z)?$""")
+private val XMLTV_TIME_REGEX = Regex("""^(\d{4})-?(\d{2})-?(\d{2})[T\s]?(\d{2}):?(\d{2})(?::?(\d{2}))?(?:\.\d+)?\s*(?:([+-])(\d{2}):?(\d{2})|Z|UTC|GMT)?$""", RegexOption.IGNORE_CASE)
 private val ISO_TIME_REGEX = Regex("""^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|([+-])(\d{2}):?(\d{2}))$""")
 private val UTC_TZ: TimeZone = TimeZone.getTimeZone("UTC")
 
@@ -419,7 +623,8 @@ internal fun parseXmltv(
     if (xml.getFeature(Xml.FEATURE_PROCESS_DOCDECL)) {
         xml.setFeature(Xml.FEATURE_PROCESS_DOCDECL, false)
     }
-    xml.setInput(boundedStream(input, 192L shl 20), null)
+    val reader = SanitizingXmlReader(InputStreamReader(boundedStream(input, 256L shl 20), Charsets.UTF_8))
+    xml.setInput(reader)
 
     var inChannel = false
     var chId = ""
@@ -538,22 +743,47 @@ internal fun parseXmltv(
     }
 }
 
-private val QUALITY_SUFFIX = Regex("""@(sd|hd|fhd|uhd|4k)$""")
+private val QUALITY_SUFFIX = Regex("""@(sd|hd|fhd|uhd|4k|hevc|raw|vip)$""")
+private val LEADING_TAG_RE = Regex("""^(?:\[[^\]]{1,12}\]\s*|\([^)]{1,12}\)\s*|(?:us|usa|uk|ca|can|au|aus|nz|ie|de|fr|es|it|nl|pt|br|mx|in|en|eng|int|intl|vip|raw|ppv|live|sports|news)\s*[:|\-–—/]\s*)+""", RegexOption.IGNORE_CASE)
+private val BRACKET_NOISE_RE = Regex("""[\[(]\s*(?:sd|hd|fhd|uhd|4k|8k|hevc|h\.?265|h\.?264|1080p?|720p?|576p?|480p?|60fps|50fps|raw|vip|backup|alt|multi|sub|eng|us|uk|ca)\s*[\])]""", RegexOption.IGNORE_CASE)
+private val TRAILING_NOISE_RE = Regex("""(?:\s+(?:sd|hd|fhd|uhd|4k|8k|hevc|h265|h264|1080p?|720p?|60fps|50fps|raw|vip|backup|alt|multi|tv))+$""", RegexOption.IGNORE_CASE)
+
+/** Strips IPTV country prefixes (`US |`, `UK:`), bracketed quality tags, and trailing HD/FHD/4K/HEVC tokens. */
+internal fun cleanEpgName(value: String): String {
+    var s = value.trim()
+    if (s.isEmpty()) return ""
+    s = LEADING_TAG_RE.replace(s, "")
+    s = BRACKET_NOISE_RE.replace(s, " ")
+    val norm = normalizeEpgKey(s)
+    return TRAILING_NOISE_RE.replace(norm, "").trim().ifEmpty { norm }
+}
 
 internal fun resolveGuideId(
     channel: ParsedChannel,
     programIds: Set<String>,
     idsByLowerCase: Map<String, String>,
     idsByName: Map<String, String>,
+    idsByCleanName: Map<String, String> = emptyMap(),
 ): String {
     val id = channel.tvgId
-    if (id in programIds) return id
-    val lower = id.lowercase()
-    return idsByLowerCase[lower]
-        ?: idsByLowerCase[lower.replace(QUALITY_SUFFIX, "")]
-        ?: idsByName[normalizeEpgKey(channel.tvgName)]
-        ?: idsByName[normalizeEpgKey(channel.name)]
-        ?: id
+    if (id.isNotEmpty() && id in programIds) return id
+    val lower = id.lowercase(Locale.US)
+    if (lower.isNotEmpty()) {
+        idsByLowerCase[lower]?.let { return it }
+        idsByLowerCase[lower.replace(QUALITY_SUFFIX, "")]?.let { return it }
+        if ('.' in lower) {
+            idsByCleanName[cleanEpgName(lower.substringBefore('.'))]?.let { return it }
+        }
+    }
+    val normTvg = normalizeEpgKey(channel.tvgName)
+    if (normTvg.isNotEmpty()) idsByName[normTvg]?.let { return it }
+    val normName = normalizeEpgKey(channel.name)
+    if (normName.isNotEmpty()) idsByName[normName]?.let { return it }
+    val cleanTvg = cleanEpgName(channel.tvgName)
+    if (cleanTvg.isNotEmpty()) idsByCleanName[cleanTvg]?.let { return it }
+    val cleanName = cleanEpgName(channel.name)
+    if (cleanName.isNotEmpty()) idsByCleanName[cleanName]?.let { return it }
+    return id
 }
 
 internal fun normalizeEpgKey(value: String): String =

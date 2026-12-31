@@ -9,11 +9,9 @@ import android.util.Base64
 import android.util.Xml
 import io.github.viren070.aiostreams.logs.AppLog
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.Proxy
-import java.net.URI
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 import javax.crypto.Cipher
@@ -21,6 +19,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -135,6 +134,7 @@ internal class IptvStore(private val context: Context) {
     private val guideInfoCache = hashMapOf<String, IptvGuideInfo>()
     private val groupsCache = hashMapOf<String, List<IptvGroup>>()
     private val claimedProfiles = hashSetOf<String>()
+    private val shortEpgFetched = hashMapOf<Long, Long>()
 
     private val db: SQLiteDatabase by lazy {
         val file = context.noBackupFilesDir.resolve("native-iptv.db")
@@ -208,6 +208,20 @@ internal class IptvStore(private val context: Context) {
             execSQL("CREATE INDEX IF NOT EXISTS idx_programs_lookup ON programs(source_id, epg_id, end_ms, start_ms)")
             execSQL("CREATE INDEX IF NOT EXISTS idx_programs_start ON programs(source_id, epg_id, start_ms, end_ms)")
             execSQL("CREATE INDEX IF NOT EXISTS idx_programs_window ON programs(start_ms, end_ms)")
+            execSQL(
+                """CREATE TABLE IF NOT EXISTS programs_stage(
+                    source_id TEXT NOT NULL,
+                    epg_id TEXT NOT NULL,
+                    start_ms INTEGER NOT NULL,
+                    end_ms INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    subtitle TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    icon TEXT NOT NULL
+                )"""
+            )
+            execSQL("CREATE INDEX IF NOT EXISTS idx_programs_stage_src ON programs_stage(source_id, epg_id)")
             execSQL(
                 """CREATE TABLE IF NOT EXISTS overrides(
                     source_id TEXT NOT NULL,
@@ -359,18 +373,17 @@ internal class IptvStore(private val context: Context) {
             return
         }
         require(isAllowedWebUrl(uri)) { "Source URL must be http or https" }
-        val conn = URI(uri).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
-        try {
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 30_000
-            conn.instanceFollowRedirects = true
-            conn.useCaches = false
-            for ((k, v) in headers) conn.setRequestProperty(k, v)
-            val code = conn.responseCode
+        val reqBuilder = Request.Builder().url(uri)
+        var hasUa = false
+        for ((k, v) in headers) {
+            if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
+            reqBuilder.header(k, v)
+        }
+        if (!hasUa) reqBuilder.header("User-Agent", XtreamClient.DEFAULT_USER_AGENT)
+        XtreamClient.httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val code = resp.code
             require(code in 200..299) { "HTTP $code while loading source" }
-            conn.inputStream.use { consume(it, conn.url.toString()) }
-        } finally {
-            conn.disconnect()
+            resp.body.byteStream().use { consume(it, resp.request.url.toString()) }
         }
     }
 
@@ -491,6 +504,7 @@ internal class IptvStore(private val context: Context) {
     fun deleteSource(id: String) = synchronized(writeLock) {
         transaction {
             db.delete("programs", "source_id=?", arrayOf(id))
+            db.delete("programs_stage", "source_id=?", arrayOf(id))
             db.delete("channels", "source_id=?", arrayOf(id))
             db.delete("overrides", "source_id=?", arrayOf(id))
             db.delete("sources", "id=?", arrayOf(id))
@@ -498,15 +512,18 @@ internal class IptvStore(private val context: Context) {
         invalidateCaches()
     }
 
-    fun refreshDueSources() {
+    fun refreshDueSources(): Boolean {
         val now = System.currentTimeMillis()
         val due = listSources().filter {
             it.enabled && (it.lastSyncMs == 0L || now - it.lastSyncMs >= it.refreshHours * 3_600_000L)
         }
+        var refreshedAny = false
         for (source in due) {
             runCatching { refreshSource(source.id) }
+                .onSuccess { refreshedAny = true }
                 .onFailure { AppLog.w(TAG, "auto-refresh failed for ${source.name}: ${it.message}") }
         }
+        return refreshedAny
     }
 
     /** Downloads & parses playlist + XMLTV off-lock, then atomically swaps rows into SQLite. */
@@ -577,6 +594,8 @@ internal class IptvStore(private val context: Context) {
                 if (source.epgUrl.isNotBlank()) {
                     discoveredEpgUrls.clear()
                     discoveredEpgUrls.add(source.epgUrl)
+                } else if (discoveredEpgUrls.isEmpty()) {
+                    deriveXtreamEpgFromM3u(source.m3uUrl)?.let { discoveredEpgUrls.add(it) }
                 }
             }
 
@@ -593,13 +612,93 @@ internal class IptvStore(private val context: Context) {
                 }
             }
 
-            // Parse XMLTV guides (best-effort: channels still import cleanly even if EPG fails).
+            // Pre-index playlist channels so XMLTV programmes stream straight to SQLite without
+            // buffering hundreds of thousands of unrelated programmes in Java heap.
+            val wantedExactIds = hashSetOf<String>()
+            val wantedLowerIds = hashSetOf<String>()
+            val wantedNormNames = hashSetOf<String>()
+            val wantedCleanNames = hashSetOf<String>()
+            var maxCatchupDays = 0
+            for (ch in parsedChannels) {
+                if (ch.catchupDays > maxCatchupDays) maxCatchupDays = ch.catchupDays
+                val ov = overrides[ch.extId] ?: overrides[ch.name]
+                val effectiveId = ov?.takeIf { it.isNotBlank() } ?: ch.tvgId
+                if (effectiveId.isNotEmpty()) {
+                    wantedExactIds.add(effectiveId)
+                    val lower = effectiveId.lowercase(Locale.US)
+                    wantedLowerIds.add(lower)
+                    wantedLowerIds.add(lower.replace(Regex("""@(sd|hd|fhd|uhd|4k|hevc|raw|vip)$"""), ""))
+                    if ('.' in lower) {
+                        val c = cleanEpgName(lower.substringBefore('.'))
+                        if (c.isNotEmpty()) wantedCleanNames.add(c)
+                    }
+                }
+                normalizeEpgKey(ch.tvgName).takeIf { it.isNotEmpty() }?.let { wantedNormNames.add(it) }
+                normalizeEpgKey(ch.name).takeIf { it.isNotEmpty() }?.let { wantedNormNames.add(it) }
+                cleanEpgName(ch.tvgName).takeIf { it.isNotEmpty() }?.let { wantedCleanNames.add(it) }
+                cleanEpgName(ch.name).takeIf { it.isNotEmpty() }?.let { wantedCleanNames.add(it) }
+            }
+
+            val pastWindowMs = maxOf(12L * 3_600_000L, maxCatchupDays.toLong() * 86_400_000L)
+            val futureWindowMs = when {
+                parsedChannels.size > 4000 -> 2L * 86_400_000L
+                parsedChannels.size > 1000 -> 4L * 86_400_000L
+                else -> 7L * 86_400_000L
+            }
+
+            // Clear staging table for this source before streaming XMLTV.
+            synchronized(writeLock) {
+                transaction { db.delete("programs_stage", "source_id=?", arrayOf(id)) }
+            }
+
             val xmltvIdExact = hashSetOf<String>()
             val xmltvIdLower = hashMapOf<String, String>()
             val xmltvChannels = mutableListOf<XmltvChannel>()
             val xmltvIcons = hashMapOf<String, String>()
-            val rawPrograms = mutableListOf<XmltvProgram>()
+            val candidateXmltvIds = hashSetOf<String>()
+            var xmltvChannelsSeen = 0
+            var xmltvProgramsSeen = 0
+            var stagedPrograms = 0
             var epgWarning: String? = null
+
+            val stageBatch = ArrayList<XmltvProgram>(1000)
+            fun flushStage() {
+                if (stageBatch.isEmpty()) return
+                synchronized(writeLock) {
+                    transaction {
+                        val stmt = db.compileStatement(
+                            "INSERT INTO programs_stage(source_id,epg_id,start_ms,end_ms,title,subtitle,description,category,icon) VALUES(?,?,?,?,?,?,?,?,?)"
+                        )
+                        for (p in stageBatch) {
+                            stmt.clearBindings()
+                            stmt.bindString(1, id)
+                            stmt.bindString(2, p.channelId)
+                            stmt.bindLong(3, p.startMs)
+                            stmt.bindLong(4, p.endMs)
+                            stmt.bindString(5, p.title)
+                            stmt.bindString(6, p.subtitle)
+                            stmt.bindString(7, p.description)
+                            stmt.bindString(8, p.category)
+                            stmt.bindString(9, p.icon)
+                            stmt.executeInsert()
+                        }
+                        stmt.close()
+                    }
+                }
+                stagedPrograms += stageBatch.size
+                stageBatch.clear()
+            }
+
+            fun matchesWantedId(rawId: String): Boolean {
+                if (rawId in candidateXmltvIds || rawId in wantedExactIds) return true
+                val lower = rawId.lowercase(Locale.US)
+                if (lower in wantedLowerIds) return true
+                if ('.' in lower && cleanEpgName(lower.substringBefore('.')) in wantedCleanNames) return true
+                val norm = normalizeEpgKey(rawId)
+                if (norm.isNotEmpty() && norm in wantedNormNames) return true
+                val clean = cleanEpgName(rawId)
+                return clean.isNotEmpty() && clean in wantedCleanNames
+            }
 
             for (epgUrl in discoveredEpgUrls) {
                 runCatching {
@@ -608,66 +707,76 @@ internal class IptvStore(private val context: Context) {
                             xml = Xml.newPullParser(),
                             input = stream,
                             nowMs = now,
+                            pastWindowMs = pastWindowMs,
+                            futureWindowMs = futureWindowMs,
                             onChannel = { ch ->
-                                xmltvChannels.add(ch)
-                                if (ch.icon.isNotEmpty()) xmltvIcons.putIfAbsent(ch.id, ch.icon)
+                                xmltvChannelsSeen++
+                                val idMatches = matchesWantedId(ch.id)
+                                val nameMatches = !idMatches && ch.displayNames.any { d ->
+                                    normalizeEpgKey(d) in wantedNormNames || cleanEpgName(d) in wantedCleanNames
+                                }
+                                if (idMatches || nameMatches) {
+                                    candidateXmltvIds.add(ch.id)
+                                    xmltvChannels.add(ch)
+                                    if (ch.icon.isNotEmpty()) xmltvIcons.putIfAbsent(ch.id, ch.icon)
+                                }
                             },
                             onProgram = { prog ->
-                                xmltvIdExact.add(prog.channelId)
-                                xmltvIdLower.putIfAbsent(prog.channelId.lowercase(), prog.channelId)
-                                rawPrograms.add(prog)
+                                xmltvProgramsSeen++
+                                if (matchesWantedId(prog.channelId)) {
+                                    xmltvIdExact.add(prog.channelId)
+                                    xmltvIdLower.putIfAbsent(prog.channelId.lowercase(Locale.US), prog.channelId)
+                                    stageBatch.add(prog)
+                                    if (stageBatch.size >= 1000) flushStage()
+                                }
                             },
                         )
                     }
+                    flushStage()
                 }.onFailure { err ->
+                    flushStage()
                     AppLog.w(TAG, "XMLTV load failed for ${source.name}: ${err.message}")
-                    epgWarning = "Guide unavailable: ${err.message}"
+                    if (stagedPrograms == 0) {
+                        epgWarning = "Guide unavailable: ${err.message}"
+                    }
                 }
             }
 
             // A channel declaration without listings must not shadow a usable guide.
             val xmltvByNormName = hashMapOf<String, String>()
+            val xmltvByCleanName = hashMapOf<String, String>()
             for (ch in xmltvChannels) {
                 if (ch.id !in xmltvIdExact) continue
                 for (name in ch.displayNames) {
                     val key = normalizeEpgKey(name)
                     if (key.isNotEmpty()) xmltvByNormName.putIfAbsent(key, ch.id)
+                    val clean = cleanEpgName(name)
+                    if (clean.isNotEmpty()) xmltvByCleanName.putIfAbsent(clean, ch.id)
                 }
+                val idNorm = normalizeEpgKey(ch.id)
+                if (idNorm.isNotEmpty()) xmltvByNormName.putIfAbsent(idNorm, ch.id)
+                val idClean = cleanEpgName(ch.id.substringBefore('.'))
+                if (idClean.isNotEmpty()) xmltvByCleanName.putIfAbsent(idClean, ch.id)
             }
-            val matchedEpgIds = hashSetOf<String>()
+            for (progChId in xmltvIdExact) {
+                val idClean = cleanEpgName(progChId.substringBefore('.'))
+                if (idClean.isNotEmpty()) xmltvByCleanName.putIfAbsent(idClean, progChId)
+            }
+
             val resolvedChannels = parsedChannels.map { ch ->
                 val overrideId = overrides[ch.extId] ?: overrides[ch.name]
                 val resolvedEpg = overrideId?.takeIf { it.isNotBlank() }
-                    ?: resolveGuideId(ch, xmltvIdExact, xmltvIdLower, xmltvByNormName)
-                if (resolvedEpg.isNotEmpty()) matchedEpgIds.add(resolvedEpg)
+                    ?: resolveGuideId(ch, xmltvIdExact, xmltvIdLower, xmltvByNormName, xmltvByCleanName)
                 val logo = ch.logo.ifEmpty { xmltvIcons[resolvedEpg].orEmpty() }
                 ch.copy(tvgId = resolvedEpg, logo = logo)
             }
 
-            val keptPrograms = if (matchedEpgIds.isEmpty()) emptyList()
-            else rawPrograms.filter { it.channelId in matchedEpgIds }
-
-            if (keptPrograms.isEmpty() && epgWarning == null) {
-                epgWarning = when {
-                    discoveredEpgUrls.isEmpty() -> "No XMLTV guide found. Add a guide URL or file."
-                    rawPrograms.isEmpty() -> "No valid XMLTV programmes found within seven days of today."
-                    else -> "No XMLTV programmes matched the playlist channel IDs or names."
-                }
-            }
-
-            var minStart = Long.MAX_VALUE
-            var maxEnd = 0L
-            for (p in keptPrograms) {
-                if (p.startMs < minStart) minStart = p.startMs
-                if (p.endMs > maxEnd) maxEnd = p.endMs
-            }
-            if (keptPrograms.isEmpty()) {
-                minStart = 0L
-                maxEnd = 0L
-            }
-
             // Pre-encrypt headers once when all channels share the exact same source headers.
             val sharedHeaderBlob = encodeHeaders(sourceHeaders)
+
+            var keptCount = 0
+            var minStart = 0L
+            var maxEnd = 0L
 
             synchronized(writeLock) {
                 transaction {
@@ -697,34 +806,52 @@ internal class IptvStore(private val context: Context) {
                     }
                     chStmt.close()
 
-                    val progStmt = db.compileStatement(
-                        "INSERT INTO programs(source_id,epg_id,start_ms,end_ms,title,subtitle,description,category,icon) VALUES(?,?,?,?,?,?,?,?,?)"
-                    )
-                    for (p in keptPrograms) {
-                        progStmt.clearBindings()
-                        progStmt.bindString(1, id)
-                        progStmt.bindString(2, p.channelId)
-                        progStmt.bindLong(3, p.startMs)
-                        progStmt.bindLong(4, p.endMs)
-                        progStmt.bindString(5, p.title)
-                        progStmt.bindString(6, p.subtitle)
-                        progStmt.bindString(7, p.description)
-                        progStmt.bindString(8, p.category)
-                        progStmt.bindString(9, p.icon)
-                        progStmt.executeInsert()
+                    if (stagedPrograms > 0) {
+                        db.execSQL(
+                            """INSERT INTO programs(source_id,epg_id,start_ms,end_ms,title,subtitle,description,category,icon)
+                               SELECT ps.source_id, ps.epg_id, ps.start_ms, ps.end_ms, ps.title, ps.subtitle, ps.description, ps.category, ps.icon
+                               FROM programs_stage ps
+                               WHERE ps.source_id = ?
+                                 AND EXISTS (
+                                   SELECT 1 FROM channels c
+                                   WHERE c.source_id = ps.source_id AND c.epg_id = ps.epg_id AND c.epg_id != ''
+                                 )""",
+                            arrayOf(id),
+                        )
                     }
-                    progStmt.close()
+                    db.delete("programs_stage", "source_id=?", arrayOf(id))
+
+                    db.rawQuery(
+                        "SELECT COUNT(*), COALESCE(MIN(start_ms),0), COALESCE(MAX(end_ms),0) FROM programs WHERE source_id=?",
+                        arrayOf(id),
+                    ).use { c ->
+                        if (c.moveToFirst()) {
+                            keptCount = c.getInt(0)
+                            minStart = c.getLong(1)
+                            maxEnd = c.getLong(2)
+                        }
+                    }
+
+                    if (keptCount == 0 && epgWarning == null) {
+                        epgWarning = when {
+                            discoveredEpgUrls.isEmpty() -> "No XMLTV guide found. Add a guide URL or file."
+                            xmltvProgramsSeen == 0 -> "No valid XMLTV programmes found near today ($xmltvChannelsSeen XMLTV channels)."
+                            else -> "Guide loaded ($xmltvProgramsSeen programmes) but none matched playlist channel IDs or names."
+                        }
+                    }
 
                     db.execSQL(
                         "UPDATE sources SET last_sync=?, channel_count=?, program_count=?, min_start_ms=?, max_end_ms=?, last_error=? WHERE id=?",
-                        arrayOf<Any?>(now, resolvedChannels.size, keptPrograms.size, minStart, maxEnd, epgWarning, id),
+                        arrayOf<Any?>(now, resolvedChannels.size, keptCount, minStart, maxEnd, epgWarning, id),
                     )
                 }
             }
+            synchronized(cacheLock) { shortEpgFetched.clear() }
             invalidateCaches()
             return getSource(id)!!
         } catch (err: Exception) {
             synchronized(writeLock) {
+                runCatching { db.delete("programs_stage", "source_id=?", arrayOf(id)) }
                 db.execSQL(
                     "UPDATE sources SET last_error=? WHERE id=?",
                     arrayOf<Any?>(err.message ?: "Refresh failed", id),
@@ -791,7 +918,8 @@ internal class IptvStore(private val context: Context) {
         val info = db.rawQuery(
             """SELECT COUNT(*), COALESCE(SUM(channel_count),0), COALESCE(SUM(program_count),0),
                       MIN(CASE WHEN min_start_ms > 0 THEN min_start_ms END),
-                      MAX(CASE WHEN max_end_ms > 0 THEN max_end_ms END)
+                      MAX(CASE WHEN max_end_ms > 0 THEN max_end_ms END),
+                      SUM(CASE WHEN kind = 'xtream' THEN 1 ELSE 0 END)
                FROM sources WHERE enabled = 1 $filter""",
             args,
         ).use { c ->
@@ -801,7 +929,8 @@ internal class IptvStore(private val context: Context) {
                 val progCount = c.getInt(2)
                 val minS = if (!c.isNull(3) && c.getLong(3) > 0L) c.getLong(3) else now
                 val maxE = if (!c.isNull(4) && c.getLong(4) > 0L) c.getLong(4) else now + 86_400_000L
-                IptvGuideInfo(minS, maxE, progCount > 0, chCount, srcCount)
+                val hasXtream = c.getInt(5) > 0
+                IptvGuideInfo(minS, maxE, progCount > 0 || hasXtream, chCount, srcCount)
             } else {
                 IptvGuideInfo(now, now + 86_400_000L, false, 0, 0)
             }
@@ -914,20 +1043,99 @@ internal class IptvStore(private val context: Context) {
     fun programs(channelIds: List<Long>, fromMs: Long, toMs: Long): List<IptvProgramRecord> {
         if (channelIds.isEmpty()) return emptyList()
         val now = System.currentTimeMillis()
-        val placeholders = channelIds.joinToString(",") { "?" }
-        val args = channelIds.map { it.toString() } + listOf(fromMs.toString(), toMs.toString())
-        val out = mutableListOf<IptvProgramRecord>()
-        db.rawQuery(
-            """SELECT p.id, c.id, c.name, p.epg_id, p.start_ms, p.end_ms, p.title, p.subtitle, p.description, p.category, p.icon, c.catchup_days
-               FROM channels c
-               JOIN programs p ON p.source_id = c.source_id AND p.epg_id = c.epg_id
-               WHERE c.id IN ($placeholders) AND c.epg_id != '' AND p.end_ms > ? AND p.start_ms < ?
-               ORDER BY p.start_ms ASC""",
-            args.toTypedArray(),
-        ).use { c ->
-            while (c.moveToNext()) out.add(readProgramCursor(c, now))
+        fun query(): List<IptvProgramRecord> {
+            val placeholders = channelIds.joinToString(",") { "?" }
+            val args = channelIds.map { it.toString() } + listOf(fromMs.toString(), toMs.toString())
+            val out = mutableListOf<IptvProgramRecord>()
+            db.rawQuery(
+                """SELECT p.id, c.id, c.name, p.epg_id, p.start_ms, p.end_ms, p.title, p.subtitle, p.description, p.category, p.icon, c.catchup_days
+                   FROM channels c
+                   JOIN programs p ON p.source_id = c.source_id AND p.epg_id = c.epg_id
+                   WHERE c.id IN ($placeholders) AND c.epg_id != '' AND p.end_ms > ? AND p.start_ms < ?
+                   ORDER BY p.start_ms ASC""",
+                args.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) out.add(readProgramCursor(c, now))
+            }
+            return out
         }
-        return out
+        val first = query()
+        val haveChannels = first.mapTo(hashSetOf()) { it.channelId }
+        val missing = channelIds.filter { it !in haveChannels }
+        if (missing.isNotEmpty() && hydrateXtreamShortEpg(missing, now)) {
+            return query()
+        }
+        return first
+    }
+
+    /**
+     * On-demand fallback for Xtream providers whose `xmltv.php` is empty, blocked, or failed:
+     * fetches `get_simple_data_table` / `get_short_epg` for visible channels and caches them in SQLite.
+     */
+    private fun hydrateXtreamShortEpg(channelIds: List<Long>, nowMs: Long): Boolean {
+        val placeholders = channelIds.joinToString(",") { "?" }
+        data class Target(val chId: Long, val sourceId: String, val extId: String, val epgId: String)
+        val targets = mutableListOf<Target>()
+        db.rawQuery(
+            """SELECT c.id, c.source_id, c.ext_id, c.epg_id
+               FROM channels c
+               JOIN sources s ON s.id = c.source_id
+               WHERE c.id IN ($placeholders) AND s.enabled = 1 AND s.kind = 'xtream' AND s.program_count = 0""",
+            channelIds.map { it.toString() }.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val chId = c.getLong(0)
+                val stale = synchronized(cacheLock) {
+                    val prev = shortEpgFetched[chId] ?: 0L
+                    nowMs - prev >= 30L * 60_000L
+                }
+                if (stale) {
+                    targets.add(Target(chId, c.getString(1), c.getString(2), c.getString(3)))
+                }
+            }
+        }
+        if (targets.isEmpty()) return false
+        val sourcesById = hashMapOf<String, XtreamClient>()
+        var addedAny = false
+        for (target in targets.take(10)) {
+            synchronized(cacheLock) { shortEpgFetched[target.chId] = nowMs }
+            val streamId = target.extId.removePrefix("xc:").toIntOrNull() ?: continue
+            val client = sourcesById[target.sourceId] ?: run {
+                val src = getSource(target.sourceId) ?: continue
+                XtreamClient(XtreamConfig(src.server, src.username, src.password, src.format, src.userAgent))
+                    .also { sourcesById[target.sourceId] = it }
+            }
+            val epgKey = target.epgId.ifBlank { target.extId }
+            val fetched = runCatching { client.fetchShortEpg(streamId, epgKey) }.getOrDefault(emptyList())
+            if (fetched.isEmpty()) continue
+            addedAny = true
+            synchronized(writeLock) {
+                transaction {
+                    if (target.epgId.isBlank()) {
+                        db.execSQL("UPDATE channels SET epg_id=? WHERE id=?", arrayOf<Any>(epgKey, target.chId))
+                    }
+                    db.delete("programs", "source_id=? AND epg_id=?", arrayOf(target.sourceId, epgKey))
+                    val stmt = db.compileStatement(
+                        "INSERT INTO programs(source_id,epg_id,start_ms,end_ms,title,subtitle,description,category,icon) VALUES(?,?,?,?,?,?,?,?,?)"
+                    )
+                    for (p in fetched) {
+                        stmt.clearBindings()
+                        stmt.bindString(1, target.sourceId)
+                        stmt.bindString(2, epgKey)
+                        stmt.bindLong(3, p.startMs)
+                        stmt.bindLong(4, p.endMs)
+                        stmt.bindString(5, p.title)
+                        stmt.bindString(6, p.subtitle)
+                        stmt.bindString(7, p.description)
+                        stmt.bindString(8, p.category)
+                        stmt.bindString(9, p.icon)
+                        stmt.executeInsert()
+                    }
+                    stmt.close()
+                }
+            }
+        }
+        return addedAny
     }
 
     fun toggleFavorite(channelId: Long): Boolean = synchronized(writeLock) {

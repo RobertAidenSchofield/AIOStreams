@@ -2,14 +2,15 @@ package io.github.viren070.aiostreams.iptv
 
 import android.util.Base64
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.Proxy
 import java.net.URI
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -72,24 +73,22 @@ internal class XtreamClient(private val config: XtreamConfig) {
         return "$base/timeshift/${enc(config.username)}/${enc(config.password)}/{duration:60}/{Y}-{m}-{d}:{H}-{M}/$streamId.$ext"
     }
 
-    private fun <T> open(url: String, timeoutReadMs: Int = 25_000, consume: (InputStream) -> T): T {
+    private fun <T> open(url: String, timeoutReadMs: Int = 45_000, consume: (InputStream) -> T): T {
         require(isAllowedWebUrl(url)) { "Xtream URL must be http or https" }
-        val conn = URI(url).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
-        try {
-            conn.connectTimeout = 10_000
-            conn.readTimeout = timeoutReadMs
-            conn.instanceFollowRedirects = true
-            conn.useCaches = false
-            conn.setRequestProperty("Accept", "application/json, application/xml, text/xml, */*")
-            if (config.userAgent.isNotBlank()) {
-                conn.setRequestProperty("User-Agent", config.userAgent)
-            }
-            val code = conn.responseCode
+        val ua = config.userAgent.ifBlank { DEFAULT_USER_AGENT }
+        val callClient = httpClient.newBuilder()
+            .readTimeout(timeoutReadMs.toLong(), TimeUnit.MILLISECONDS)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", ua)
+            .header("Accept", "application/json, application/xml, text/xml, */*")
+            .build()
+        callClient.newCall(req).execute().use { resp ->
+            val code = resp.code
             if (code == 401 || code == 403) error("Xtream server refused login ($code)")
             require(code in 200..299) { "Xtream server returned HTTP $code" }
-            return conn.inputStream.use(consume)
-        } finally {
-            conn.disconnect()
+            return resp.body.byteStream().use(consume)
         }
     }
 
@@ -158,24 +157,45 @@ internal class XtreamClient(private val config: XtreamConfig) {
     }
 
     fun fetchShortEpg(streamId: Int, epgChannelId: String): List<XmltvProgram> {
-        val raw = getText(apiUrl("get_short_epg", mapOf("stream_id" to streamId.toString(), "limit" to "24")), 2L shl 20)
-        val root = JSONObject(raw)
-        val arr = root.optJSONArray("epg_listings") ?: return emptyList()
-        val out = mutableListOf<XmltvProgram>()
-        for (i in 0 until arr.length()) {
-            val item = arr.optJSONObject(i) ?: continue
-            val startSec = item.opt("start_timestamp")?.toString()?.toLongOrNull() ?: continue
-            val endSec = item.opt("stop_timestamp")?.toString()?.toLongOrNull() ?: continue
-            if (endSec <= startSec) continue
-            val title = decodeMaybeBase64(item.optString("title")).trim().take(300)
-            if (title.isEmpty()) continue
-            val desc = decodeMaybeBase64(item.optString("description")).trim().take(1200)
-            out.add(XmltvProgram(epgChannelId, startSec * 1000L, endSec * 1000L, title, "", desc, "", ""))
+        val actions = listOf(
+            apiUrl("get_simple_data_table", mapOf("stream_id" to streamId.toString())),
+            apiUrl("get_short_epg", mapOf("stream_id" to streamId.toString(), "limit" to "24")),
+        )
+        for (url in actions) {
+            val parsed = runCatching {
+                val raw = getText(url, 4L shl 20)
+                val root = JSONObject(raw)
+                val arr = root.optJSONArray("epg_listings") ?: return@runCatching emptyList<XmltvProgram>()
+                val out = mutableListOf<XmltvProgram>()
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val startMs = item.opt("start_timestamp")?.toString()?.toLongOrNull()?.times(1000L)
+                        ?: parseXmltvTime(item.optString("start"))
+                        ?: continue
+                    val endMs = item.opt("stop_timestamp")?.toString()?.toLongOrNull()?.times(1000L)
+                        ?: parseXmltvTime(item.optString("end"))
+                        ?: continue
+                    if (endMs <= startMs) continue
+                    val title = decodeMaybeBase64(item.optString("title")).trim().take(300)
+                    if (title.isEmpty()) continue
+                    val desc = decodeMaybeBase64(item.optString("description")).trim().take(1200)
+                    out.add(XmltvProgram(epgChannelId, startMs, endMs, title, "", desc, "", ""))
+                }
+                out
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) return parsed
         }
-        return out
+        return emptyList()
     }
 
     companion object {
+        internal const val DEFAULT_USER_AGENT = "AIOStreams/1.0 (Linux; Android)"
+        internal val httpClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
         fun normalizeServer(raw: String): String {
             val trimmed = raw.trim()
             val withScheme = if (Regex("""^[a-z][a-z0-9+.-]*://""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {

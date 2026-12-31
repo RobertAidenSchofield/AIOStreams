@@ -13,6 +13,7 @@ import {
   shellIptvAsk,
   shellIptvPickFile,
   shellMultiviewSend,
+  shellSubscribeIptvUpdated,
   shellSubscribeMultiview,
   type NativeMultiviewState,
 } from '@/lib/hosts/shell/iptv';
@@ -122,7 +123,7 @@ export const nativeSaveSource = (input: NativeIptvSourceInput) =>
   shellIptvAsk<NativeIptvSource>(
     'iptv-source-save',
     input as unknown as Record<string, unknown>,
-    90_000
+    240_000
   );
 
 export const nativeDeleteSource = (id: string) =>
@@ -132,7 +133,7 @@ export const nativeRefreshSource = (profileKey: string, id?: string) =>
   shellIptvAsk<NativeIptvSource | NativeIptvSource[]>(
     'iptv-source-refresh',
     id ? { profileKey, id } : { profileKey },
-    120_000
+    240_000
   );
 
 export const nativeGuideInfo = (profileKey: string) =>
@@ -235,6 +236,17 @@ export function invalidateNativeIptv(queryClient: QueryClient): Promise<void> {
         (q.queryKey[3].startsWith('live-') || q.queryKey[3] === 'views'),
     }),
   ]).then(() => undefined);
+}
+
+/** Keeps Live TV channels and EPG in sync whenever Android finishes a background or manual sync. */
+export function useNativeIptvUpdates(queryClient: QueryClient): void {
+  React.useEffect(
+    () =>
+      shellSubscribeIptvUpdated(() => {
+        void invalidateNativeIptv(queryClient);
+      }),
+    [queryClient]
+  );
 }
 
 // ---------------------------------------------------------------------------

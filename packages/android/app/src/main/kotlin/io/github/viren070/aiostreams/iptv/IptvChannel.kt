@@ -13,6 +13,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -42,9 +43,19 @@ class IptvChannel(
         // Defer background due-refresh slightly so cold app launch stays snappy.
         main.postDelayed({
             if (!released) syncWorker.execute {
-                if (!released) runCatching { store.refreshDueSources() }
+                if (!released) {
+                    val changed = runCatching { store.refreshDueSources() }.getOrDefault(false)
+                    if (changed) notifyUpdated()
+                }
             }
         }, 12_000L)
+    }
+
+    private fun notifyUpdated() {
+        main.post {
+            if (released) return@post
+            send(buildJsonObject { put("type", "iptv-updated") })
+        }
     }
 
     internal fun resolveForPlayback(itemId: String): IptvPlaybackTarget? = when {
@@ -105,20 +116,25 @@ class IptvChannel(
             "iptv-source-save" -> {
                 val saved = store.saveSource(parseSourceInput(msg, profileKey), clearEpg = msg.bool("clearEpg") == true)
                 val refreshed = if (msg.bool("refresh") != false) store.refreshSource(saved.id) else saved
+                notifyUpdated()
                 sourceJson(refreshed)
             }
             "iptv-source-delete" -> {
                 val id = msg.str("id") ?: error("Source id required")
                 store.deleteSource(id)
+                notifyUpdated()
                 buildJsonObject { put("deleted", id) }
             }
             "iptv-source-refresh" -> {
                 val id = msg.str("id")
                 if (id.isNullOrBlank()) {
                     val updated = store.listSources(profileKey).filter { it.enabled }.map { store.refreshSource(it.id) }
+                    notifyUpdated()
                     buildJsonArray { updated.forEach { add(sourceJson(it)) } }
                 } else {
-                    sourceJson(store.refreshSource(id))
+                    val updated = store.refreshSource(id)
+                    notifyUpdated()
+                    sourceJson(updated)
                 }
             }
             "iptv-guide-info" -> {
@@ -392,8 +408,8 @@ class IptvChannel(
     }
 
     private fun JsonObject.str(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
-    private fun JsonObject.int(name: String) = (this[name] as? JsonPrimitive)?.intOrNull
-    private fun JsonObject.long(name: String) = (this[name] as? JsonPrimitive)?.longOrNull
+    private fun JsonObject.int(name: String) = (this[name] as? JsonPrimitive)?.let { it.intOrNull ?: it.doubleOrNull?.toInt() }
+    private fun JsonObject.long(name: String) = (this[name] as? JsonPrimitive)?.let { it.longOrNull ?: it.doubleOrNull?.toLong() }
     private fun JsonObject.bool(name: String) = (this[name] as? JsonPrimitive)?.booleanOrNull
 
     companion object {

@@ -53,6 +53,14 @@ export function shellMultiviewSend(
   appBridge()?.send({ type, ...payload });
 }
 
+export function shellSubscribeIptvUpdated(onUpdated: () => void): () => void {
+  const bridge = appBridge();
+  if (!bridge || !shellHasNativeIptv()) return () => {};
+  return bridge.subscribe((m) => {
+    if (m.type === 'iptv-updated') onUpdated();
+  });
+}
+
 export function shellSubscribeMultiview(
   onState: (state: NativeMultiviewState) => void
 ): () => void {
