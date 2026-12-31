@@ -100,13 +100,6 @@ internal data class IptvScoreFixture(
     val awayAliases: List<String>,
 )
 
-internal data class IptvMatchChannel(
-    val channel: IptvChannelRecord,
-    val program: IptvProgramRecord?,
-    val rank: Int,
-    val distanceMs: Long,
-)
-
 /**
  * High-speed encrypted on-device SQLite store for native Android IPTV.
  *
@@ -1109,83 +1102,6 @@ internal class IptvStore(
                 IptvPlaybackTarget(liveUrl, headers, true, chName, chId)
             }
         }
-    }
-
-    fun searchMatchChannels(profileKey: String, teams: List<List<String>>, startMs: Long): List<IptvMatchChannel> {
-        claimLegacySourcesIfNeeded(profileKey)
-        if (teams.size != 2) return emptyList()
-        val now = System.currentTimeMillis()
-        val minStart = startMs - 3L * 3_600_000L
-        val maxStart = startMs + 90L * 60_000L
-        val best = linkedMapOf<Long, IptvMatchChannel>()
-        val filter = if (profileKey.isNotBlank()) "AND s.profile_key = ?" else ""
-        val args = buildList {
-            if (profileKey.isNotBlank()) add(profileKey)
-            add(startMs.toString())
-            add(minStart.toString())
-            add(maxStart.toString())
-        }.toTypedArray()
-
-        db.rawQuery(
-            """SELECT p.id, c.id, c.source_id, c.ext_id, c.epg_id, c.name, c.num, c.grp, c.logo, c.fav, c.catchup_days,
-                      p.start_ms, p.end_ms, p.title, p.subtitle, p.description, p.category, p.icon
-               FROM programs p
-               JOIN channels c ON c.source_id = p.source_id AND c.epg_id = p.epg_id
-               JOIN sources s ON s.id = c.source_id
-               WHERE s.enabled = 1 $filter AND p.end_ms > ? AND p.start_ms BETWEEN ? AND ?""",
-            args,
-        ).use { c ->
-            while (c.moveToNext()) {
-                val title = c.getString(13)
-                val subtitle = c.getString(14)
-                val desc = c.getString(15)
-                val chName = c.getString(5)
-                val rank = when {
-                    matchesFixture("$title $subtitle", teams) -> 1
-                    matchesFixture(desc, teams) -> 3
-                    matchesFixture(chName, teams) -> 4
-                    else -> continue
-                }
-                val chId = c.getLong(1)
-                val progStart = c.getLong(11)
-                val dist = kotlin.math.abs(progStart - startMs)
-                val existing = best[chId]
-                if (existing != null && (existing.rank < rank || (existing.rank == rank && existing.distanceMs <= dist))) {
-                    continue
-                }
-                val catchupDays = c.getInt(10)
-                val endMs = c.getLong(12)
-                val prog = IptvProgramRecord(
-                    id = c.getLong(0),
-                    channelId = chId,
-                    channelName = chName,
-                    epgId = c.getString(4),
-                    startMs = progStart,
-                    endMs = endMs,
-                    title = title,
-                    subtitle = subtitle,
-                    description = desc,
-                    category = c.getString(16),
-                    icon = c.getString(17),
-                    catchup = catchupDays > 0 && progStart < now && endMs >= now - catchupDays * 86_400_000L,
-                )
-                val ch = IptvChannelRecord(
-                    id = chId,
-                    sourceId = c.getString(2),
-                    extId = c.getString(3),
-                    epgId = c.getString(4),
-                    name = chName,
-                    number = c.getString(6),
-                    group = c.getString(7),
-                    logo = c.getString(8),
-                    favorite = c.getInt(9) == 1,
-                    catchupDays = catchupDays,
-                    currentProgram = prog,
-                )
-                best[chId] = IptvMatchChannel(ch, prog, rank, dist)
-            }
-        }
-        return best.values.sortedWith(compareBy<IptvMatchChannel> { it.rank }.thenBy { it.distanceMs }).take(50)
     }
 
     private fun readChannelCursor(c: android.database.Cursor) = IptvChannelRecord(

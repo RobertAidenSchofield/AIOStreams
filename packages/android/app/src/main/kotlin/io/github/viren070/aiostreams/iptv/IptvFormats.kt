@@ -788,17 +788,3 @@ internal fun resolveGuideId(
 
 internal fun normalizeEpgKey(value: String): String =
     NON_ALNUM.replace(value.lowercase(Locale.US), " ").trim()
-
-/** Matches a programme title/description against both sides of a sports fixture. */
-internal fun matchesFixture(text: String, teams: List<List<String>>): Boolean {
-    if (teams.size != 2) return false
-    val hay = " ${normalizeEpgKey(text)} "
-    return teams.all { aliases ->
-        aliases.any { alias ->
-            val norm = normalizeEpgKey(alias)
-            norm.length >= 3 &&
-                " $norm " in hay &&
-                teams.count { side -> side.any { normalizeEpgKey(it) == norm } } == 1
-        }
-    }
-}

@@ -11,13 +11,12 @@ import {
 } from 'react-icons/bi';
 import {
   sportsLeagues,
-  rankChannels,
   type Fixture,
   type League,
 } from '@aiostreams/core/src/builtins/m3u/sports';
-import type { BaseItemDto, BaseItemDtoQueryResult } from '@/lib/jellyfin/types';
+import type { BaseItemDto } from '@/lib/jellyfin/types';
 import { useSession } from '@/lib/jellyfin/session';
-import { useKey } from '@/lib/jellyfin/queries';
+import { useKey, useLiveTvView } from '@/lib/jellyfin/queries';
 import { usePageShown } from '@/lib/page-shown';
 import { useAction } from '@/lib/input';
 import { closePlayback } from '@/lib/playback/session';
@@ -31,14 +30,14 @@ import {
 } from '@/features/live-tv/live-tv';
 import {
   closeNativeMultiview,
-  hasNativeIptv,
   hasNativeMultiview,
-  nativeMatchChannels,
   nativeScores,
-  profileKeyOf,
   useNativeMultiviewState,
   type MultiviewLayout,
 } from '@/lib/iptv/native';
+import { hasRemoteLiveTvView } from '@/lib/live-tv/catalog';
+import { useLiveTvCatalog } from '@/lib/live-tv/adapters';
+import { createSportsDiscovery } from '@/lib/live-tv/sports-discovery';
 import { Multiview } from './multiview';
 import { localDay } from './guide-time';
 import { cn } from '@aiostreams/ui/core/styling';
@@ -73,31 +72,31 @@ function Actions({
   );
 }
 
+function useSportsDiscovery() {
+  const { client } = useSession();
+  const { catalog, nativeEnabled } = useLiveTvCatalog();
+  return React.useMemo(
+    () =>
+      createSportsDiscovery({
+        catalog,
+        scoreboard: {
+          fetchPrimary: (league, date, signal) =>
+            client.get<Fixture[]>('/LiveTv/Scores', { league, date }, signal),
+          fetchFallback: nativeEnabled
+            ? (league, date) => nativeScores(league, date)
+            : undefined,
+        },
+      }),
+    [catalog, client, nativeEnabled]
+  );
+}
+
 function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
-  const { client, user } = useSession();
-  const profileKey = profileKeyOf(client.base, user.Id);
+  const discovery = useSportsDiscovery();
+  const view = useLiveTvView();
+  const hasServerChannels = hasRemoteLiveTvView(view.data);
   const shown = usePageShown();
   const [scan, setScan] = React.useState(true);
-  const nativeQuery = useQuery({
-    queryKey: [
-      'native-iptv',
-      profileKey,
-      'match-channels',
-      game.id,
-      game.start,
-      game.home.name,
-      game.away.name,
-    ],
-    enabled: shown && hasNativeIptv(),
-    staleTime: 60_000,
-    queryFn: () => {
-      const home =
-        (game.home as { aliases?: string[] }).aliases ?? [game.home.name];
-      const away =
-        (game.away as { aliases?: string[] }).aliases ?? [game.away.name];
-      return nativeMatchChannels(profileKey, [home, away], game.start);
-    },
-  });
   const result = useInfiniteQuery({
     queryKey: [
       ...useKey(),
@@ -106,62 +105,20 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
       game.start,
       game.home.name,
       game.away.name,
+      hasServerChannels,
     ],
     initialPageParam: 0,
     enabled: shown,
     staleTime: 60000,
     retry: 1,
-    queryFn: async ({ pageParam, signal }) => {
-      const page = await client.get<BaseItemDtoQueryResult>(
-        '/LiveTv/Channels',
-        {
-          userId: user.Id,
-          StartIndex: pageParam,
-          Limit: 100,
-          AddCurrentProgram: false,
-          EnableTotalRecordCount: true,
-        },
-        signal
-      );
-      const channels = (page.Items ?? []).filter((c) => c.Id);
-      const items: BaseItemDto[] = [];
-      for (let offset = 0; channels.length; ) {
-        if (signal.aborted) {
-          // eslint-disable-next-line lingui/no-unlocalized-strings -- DOMException name
-          throw new DOMException('Cancelled', 'AbortError');
-        }
-        const guide = await client.post<BaseItemDtoQueryResult>(
-          '/LiveTv/Programs',
-          {
-            UserId: user.Id,
-            ChannelIds: channels.map((c) => c.Id),
-            MinEndDate: new Date(game.start).toISOString(),
-            MaxStartDate: new Date(game.start + 90 * 60000).toISOString(),
-            Fields: ['Overview'],
-            StartIndex: offset,
-            Limit: 2000,
-          }
-        );
-        const entries = guide.Items ?? [];
-        items.push(...entries);
-        offset += entries.length;
-        if (!entries.length || offset >= (guide.TotalRecordCount ?? 0)) break;
-      }
-      const matches = rankChannels(game, items, channels).map((row) => ({
-        ...row,
-        channel: channels.find((c) => c.Id === row.id)!,
-      }));
-      const checked = pageParam + (page.Items?.length ?? 0);
-      return {
-        matches,
-        checked,
-        total: page.TotalRecordCount ?? checked,
-        next:
-          channels.length && checked < (page.TotalRecordCount ?? 0)
-            ? checked
-            : undefined,
-      };
-    },
+    queryFn: ({ pageParam, signal }) =>
+      discovery.scanBroadcastPage({
+        game,
+        offset: pageParam,
+        limit: 100,
+        hasServerChannels,
+        signal,
+      }),
     getNextPageParam: (last) => last.next,
   });
   const { data, hasNextPage, isFetching, isError, fetchNextPage } = result;
@@ -176,15 +133,14 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
       programme?: BaseItemDto;
     }
   >();
-  for (const row of nativeQuery.data ?? []) combined.set(row.id, row);
   for (const row of data?.pages.flatMap((p) => p.matches) ?? []) {
     if (!combined.has(row.id)) combined.set(row.id, row);
   }
   const rows = [...combined.values()].sort(
     (a, b) => a.rank - b.rank || a.distance - b.distance
   );
-  const searching = isFetching || nativeQuery.isFetching;
-  const failed = isError && !rows.length && (!hasNativeIptv() || nativeQuery.isError);
+  const searching = isFetching;
+  const failed = isError && !rows.length;
   React.useEffect(() => {
     if (!shown || !scan || isFetching || isError || !hasNextPage) return;
     const timer = setTimeout(() => void fetchNextPage(), 250);
@@ -203,29 +159,21 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
       <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
         {last && last.total > 0
           ? t`Checked ${ph({ checked: last.checked })} of ${ph({ total: last.total })} channels`
-          : nativeQuery.isFetching
-            ? t`Searching the local guide…`
-            : t`Found ${ph({ count: rows.length })} matching channels`}
+          : t`Found ${ph({ count: rows.length })} matching channels`}
         {hasNextPage && !isError && (
           <BarButton onClick={() => setScan(!scan)}>
             {scan ? t`Pause search` : t`Continue search`}
           </BarButton>
         )}
         {!searching && !failed && !hasNextPage && (
-          <BarButton
-            onClick={() => {
-              if (hasNativeIptv()) void nativeQuery.refetch();
-              void result.refetch();
-            }}
-          >{t`Search again`}</BarButton>
+          <BarButton onClick={() => void result.refetch()}>
+            {t`Search again`}
+          </BarButton>
         )}
         {failed && (
-          <BarButton
-            onClick={() => {
-              if (hasNativeIptv()) void nativeQuery.refetch();
-              void result.refetch();
-            }}
-          >{t`Guide unavailable. Retry`}</BarButton>
+          <BarButton onClick={() => void result.refetch()}>
+            {t`Guide unavailable. Retry`}
+          </BarButton>
         )}
       </div>
       {!rows.length && !searching && !failed && !hasNextPage && (
@@ -259,7 +207,8 @@ function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
 }
 
 function Scores(picks: Picks) {
-  const { client } = useSession();
+  const discovery = useSportsDiscovery();
+  const { nativeEnabled } = useLiveTvCatalog();
   const shown = usePageShown();
   const [league, setLeague] = React.useState<League>('NFL');
   const [offset, setOffset] = React.useState(0);
@@ -271,19 +220,8 @@ function Scores(picks: Picks) {
     String(day.getDate()).padStart(2, '0'),
   ].join('');
   const query = useQuery({
-    queryKey: [...useKey(), 'scores', league, date, hasNativeIptv()],
-    queryFn: async ({ signal }) => {
-      try {
-        return await client.get<Fixture[]>(
-          '/LiveTv/Scores',
-          { league, date },
-          signal
-        );
-      } catch (err) {
-        if (hasNativeIptv()) return nativeScores(league, date);
-        throw err;
-      }
-    },
+    queryKey: [...useKey(), 'scores', league, date, nativeEnabled],
+    queryFn: ({ signal }) => discovery.loadScoreboard(league, date, signal),
     enabled: shown,
     refetchInterval: (current) =>
       shown &&

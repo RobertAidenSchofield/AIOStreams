@@ -106,14 +106,6 @@ export interface NativeGuideInfo {
   sourceCount: number;
 }
 
-export interface NativeMatchResult {
-  id: string;
-  rank: number;
-  distance: number;
-  channel: BaseItemDto;
-  programme?: BaseItemDto;
-}
-
 export const nativePickLocalFile = shellIptvPickFile;
 
 export const nativeListSources = (profileKey: string) =>
@@ -196,17 +188,6 @@ export const nativeSetEpgOverride = (id: string, epgId: string) =>
 
 export const nativeScores = (league: string, date: string) =>
   shellIptvAsk<Fixture[]>('iptv-scores', { league, date }, 20_000);
-
-export const nativeMatchChannels = (
-  profileKey: string,
-  teams: string[][],
-  start: number
-) =>
-  shellIptvAsk<NativeMatchResult[]>(
-    'iptv-match-channels',
-    { profileKey, teams, start },
-    20_000
-  );
 
 export function useNativeGuideInfo(profileKey: string, enabled = true) {
   return useQuery({

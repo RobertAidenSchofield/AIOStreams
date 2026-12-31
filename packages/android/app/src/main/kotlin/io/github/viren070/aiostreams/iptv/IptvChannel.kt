@@ -257,24 +257,6 @@ class IptvChannel(
                     }
                 }
             }
-            "iptv-match-channels" -> {
-                val startMs = msg.long("start") ?: System.currentTimeMillis()
-                val teams = (msg["teams"] as? JsonArray).orEmpty().map { side ->
-                    side.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }
-                }
-                val matches = store.searchMatchChannels(profileKey, teams, startMs)
-                buildJsonArray {
-                    for (m in matches) {
-                        add(buildJsonObject {
-                            put("id", "$CHANNEL_PREFIX${m.channel.id}")
-                            put("rank", m.rank)
-                            put("distance", m.distanceMs)
-                            put("channel", channelDto(m.channel))
-                            m.program?.let { put("programme", programDto(it)) }
-                        })
-                    }
-                }
-            }
             else -> error("Unknown IPTV command: $type")
         }
     }

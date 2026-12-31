@@ -124,10 +124,8 @@ fun main() {
     check(match("espn.us@HD") == "espn.us")
     check(resolveGuideId(espn.copy(tvgId = ""), ids, byId, mapOf("espn hd" to "espn.us")) == "espn.us")
 
-    val teams = listOf(listOf("Miami Heat", "Heat"), listOf("Boston Celtics", "Celtics"))
-    check(matchesFixture("${programs[0].title} ${programs[0].subtitle}", teams))
-    check(!matchesFixture("Heat vs Bulls", teams))
     check(normalizeEpgKey("ESPN HD (East)") == "espn hd east")
+    check(cleanEpgName("US | ESPN HD") == "espn")
     check(runCatching { boundedStream("abcdef".byteInputStream(), 3).readBytes() }.isFailure)
 
     println("Native IPTV format & catch-up checks passed")
