@@ -31,7 +31,6 @@ import {
 import {
   closeNativeMultiview,
   hasNativeMultiview,
-  isLocalIptvId,
   openNativeMultiview,
   retryNativeMultiviewTile,
   setNativeMultiviewAudio,
@@ -40,6 +39,16 @@ import {
   type MultiviewLayout,
   type NativeMultiviewTileSpec,
 } from '@/lib/iptv/native';
+import { isNativeItemId } from '@/lib/live-tv/catalog';
+import {
+  computeMultiviewRects,
+  createInitialMultiviewState,
+  effectiveMultiviewLayout,
+  reduceMultiviewState,
+  tileRectMap,
+  type MultiviewStageAdapter,
+} from '@/lib/live-tv/multiview-session';
+import { useMediaQuery } from '@aiostreams/ui/hooks/media-query';
 import { cn } from '@aiostreams/ui/core/styling';
 
 const OSD_HIDE_MS = 3500;
@@ -423,13 +432,26 @@ export function Multiview({
   const { client, user } = useSession();
   const shown = usePageShown();
   const nativeState = useNativeMultiviewState();
+  const landscape = useMediaQuery('(orientation: landscape)');
 
-  const [layout, setLayout] = React.useState<MultiviewLayout>(initialLayout);
-  const [sound, setSound] = React.useState<string | null>(
-    () => channels[0]?.Id ?? null
+  const stageAdapter = React.useMemo<MultiviewStageAdapter | null>(
+    () =>
+      native
+        ? {
+            sync: (tiles, opts) => openNativeMultiview(tiles, opts),
+            setAudio: (id) => setNativeMultiviewAudio(id),
+            setLayout: (next, rects) => setNativeMultiviewLayout(next, rects),
+            retry: (id) => retryNativeMultiviewTile(id),
+            close: () => closeNativeMultiview(),
+          }
+        : null,
+    [native]
   );
-  const [focusedId, setFocusedId] = React.useState<string | null>(
-    () => channels[0]?.Id ?? null
+
+  const [session, dispatch] = React.useReducer(
+    reduceMultiviewState,
+    undefined,
+    () => createInitialMultiviewState(channels, initialLayout, maxTiles)
   );
   const [drawer, setDrawer] = React.useState<'add' | 'swap' | null>(null);
   const [osd, setOsd] = React.useState(true);
@@ -454,28 +476,55 @@ export function Multiview({
   }, [wakeOsd]);
 
   const channelKey = channels.map((c) => c.Id).join('|');
+  const prevAudio = React.useRef<string | null | undefined>(undefined);
 
   React.useEffect(() => {
-    if (sound && !channels.some((c) => c.Id === sound)) {
-      const next = channels[0]?.Id ?? null;
-      setSound(next);
-      if (native) setNativeMultiviewAudio(next);
+    dispatch({ type: 'reconcile', channels });
+  }, [channelKey, channels]);
+
+  const layout = session.layout;
+  const sound = session.audibleId;
+  const focusedId = session.focusedId;
+  const effectiveLayout = effectiveMultiviewLayout(channels, layout);
+  const rects = React.useMemo(
+    () => computeMultiviewRects(channels.length, effectiveLayout, landscape),
+    [channels.length, effectiveLayout, landscape]
+  );
+
+  // Sync audio changes to the stage adapter.
+  React.useEffect(() => {
+    if (!stageAdapter) return;
+    if (prevAudio.current !== undefined && prevAudio.current !== sound) {
+      stageAdapter.setAudio(sound);
     }
-    if (focusedId && !channels.some((c) => c.Id === focusedId)) {
-      setFocusedId(channels[0]?.Id ?? null);
-    }
-  }, [channelKey, channels, sound, focusedId, native]);
+    prevAudio.current = sound;
+  }, [stageAdapter, sound]);
+
+  // Sync layout or orientation geometry changes to the stage adapter.
+  React.useEffect(() => {
+    if (!stageAdapter || !shown || channels.length === 0) return;
+    stageAdapter.setLayout(
+      effectiveLayout,
+      tileRectMap(channels, effectiveLayout, landscape)
+    );
+  }, [stageAdapter, shown, effectiveLayout, landscape, channelKey, channels]);
 
   // Open / update native Onda multiview sessions (NativeMultiview reuses existing sessions by ID).
   React.useEffect(() => {
-    if (!native || !shown) return;
+    if (!stageAdapter || !shown) return;
     let cancelled = false;
     async function syncNative() {
+      const currentRects = computeMultiviewRects(
+        channels.length,
+        effectiveLayout,
+        landscape
+      );
       const specs: NativeMultiviewTileSpec[] = await Promise.all(
         channels.map(async (c, i) => {
           const id = c.Id!;
           const audible = sound ? sound === id : i === 0;
-          if (isLocalIptvId(id)) return { id, itemId: id, audible };
+          const rect = currentRects[i];
+          if (isNativeItemId(id)) return { id, itemId: id, audible, rect };
           try {
             const info = await requestPlaybackInfo(client, user.Id!, id, {
               full: true,
@@ -483,15 +532,16 @@ export function Multiview({
             const source = playableSources(info).find(
               (s) => !s.aiostreams?.usenet && !s.aiostreams?.torrent
             );
-            if (!source) return { id, audible };
+            if (!source) return { id, audible, rect };
             return {
               id,
               url: directUrl(client, id, source),
               headers: requiredHeaders(source),
               audible,
+              rect,
             };
           } catch {
-            return { id, audible };
+            return { id, audible, rect };
           }
         })
       );
@@ -500,85 +550,88 @@ export function Multiview({
         settings.player.ondaReadAheadSeconds.read(),
         channels.length > 1 ? 6 : 12
       );
-      openNativeMultiview(specs, {
-        layout,
-        readAheadSeconds: readAhead,
-        standbyReconnect: false,
-      });
+      stageAdapter!.sync(
+        specs.map((s, idx) => ({
+          ...s,
+          audible: !!s.audible,
+          rect: s.rect ?? currentRects[idx] ?? { x: 0, y: 0, w: 1, h: 1 },
+        })),
+        {
+          layout: effectiveLayout,
+          readAheadSeconds: readAhead,
+          standbyReconnect: false,
+        }
+      );
     }
     void syncNative();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- NativeMultiview reuses live sessions when channelKey changes
-  }, [native, shown, channelKey, client, user.Id]);
+  }, [stageAdapter, shown, channelKey, client, user.Id]);
 
   // Cleanly release native sessions only when leaving Multiview.
   React.useEffect(() => {
-    if (!native) return;
-    return () => closeNativeMultiview();
-  }, [native]);
+    if (!stageAdapter) return;
+    return () => stageAdapter.close();
+  }, [stageAdapter]);
 
   if (!shown) return null;
 
   const activeChannel =
     channels.find((c) => c.Id === (focusedId ?? sound)) ?? channels[0];
   const activeId = activeChannel?.Id ?? null;
-  const effectiveLayout: MultiviewLayout =
-    channels.length >= 2 ? layout : 'grid';
 
   const selectAudio = (id: string) => {
-    setSound(id);
-    setFocusedId(id);
-    if (native) setNativeMultiviewAudio(id);
+    dispatch({ type: 'select-audio', id });
     wakeOsd();
   };
 
   const toggleMute = () => {
-    const next = sound ? null : activeId;
-    setSound(next);
-    if (native) setNativeMultiviewAudio(next);
+    dispatch({ type: 'toggle-mute' });
     wakeOsd();
   };
 
   const toggleLayout = () => {
-    const next: MultiviewLayout = effectiveLayout === 'grid' ? 'focus' : 'grid';
-    setLayout(next);
-    if (native) setNativeMultiviewLayout(next);
+    dispatch({ type: 'toggle-layout' });
     wakeOsd();
   };
 
   const promoteToMain = (id: string) => {
-    const target = channels.find((c) => c.Id === id);
-    if (!target || channels[0]?.Id === id) return;
-    onSetChannels([target, ...channels.filter((c) => c.Id !== id)]);
-    selectAudio(id);
+    const next = reduceMultiviewState(session, { type: 'promote-main', id });
+    if (next === session) return;
+    dispatch({ type: 'promote-main', id });
+    onSetChannels(next.channels);
+    wakeOsd();
   };
 
   const removeChannel = (id: string) => {
-    const rest = channels.filter((c) => c.Id !== id);
-    if (rest.length === 0) {
-      if (native) closeNativeMultiview();
+    const next = reduceMultiviewState(session, { type: 'remove', id });
+    if (next.channels.length === 0) {
+      stageAdapter?.close();
       onExit();
       return;
     }
-    onSetChannels(rest);
+    dispatch({ type: 'remove', id });
+    onSetChannels(next.channels);
     wakeOsd();
   };
 
   const expandChannel = (ch: BaseItemDto) => {
-    if (native) closeNativeMultiview();
+    stageAdapter?.close();
     open(ch);
   };
 
   const handleDrawerPick = (picked: BaseItemDto) => {
-    if (drawer === 'add' && channels.length < maxTiles) {
-      onSetChannels([...channels, picked]);
-      setFocusedId(picked.Id ?? null);
+    if (drawer === 'add') {
+      const next = reduceMultiviewState(session, { type: 'add', channel: picked });
+      dispatch({ type: 'add', channel: picked });
+      onSetChannels(next.channels);
     } else if (drawer === 'swap' && activeId) {
-      onSetChannels(channels.map((c) => (c.Id === activeId ? picked : c)));
-      if (sound === activeId) {
-        setSound(picked.Id ?? null);
-        if (native) setNativeMultiviewAudio(picked.Id ?? null);
-      }
-      setFocusedId(picked.Id ?? null);
+      const next = reduceMultiviewState(session, {
+        type: 'swap',
+        targetId: activeId,
+        replacement: picked,
+      });
+      dispatch({ type: 'swap', targetId: activeId, replacement: picked });
+      onSetChannels(next.channels);
     }
     setDrawer(null);
     wakeOsd();
@@ -596,7 +649,7 @@ export function Multiview({
           primary={effectiveLayout === 'focus' && index === 0}
           osd={osd}
           onFocusTile={() => {
-            setFocusedId(id);
+            dispatch({ type: 'focus', id });
             wakeOsd();
           }}
           onActivate={() => selectAudio(id)}
@@ -623,7 +676,7 @@ export function Multiview({
         aria-label={c.Name ?? t`Channel`}
         aria-pressed={audible}
         onFocus={() => {
-          setFocusedId(id);
+          dispatch({ type: 'focus', id });
           wakeOsd();
         }}
         onClick={() => selectAudio(id)}
@@ -686,7 +739,7 @@ export function Multiview({
             <DockButton
               icon={<BiRefresh />}
               label={t`Retry`}
-              onClick={() => retryNativeMultiviewTile(id)}
+              onClick={() => stageAdapter?.retry(id)}
             />
             <DockButton
               icon={<BiExpand />}
@@ -717,40 +770,28 @@ export function Multiview({
         native ? 'fixed inset-0 z-20 bg-transparent' : 'relative min-h-0 flex-1 overflow-hidden rounded-2xl bg-black'
       )}
     >
-      {effectiveLayout === 'focus' ? (
-        <div
-          data-nav-start
-          className="grid h-full w-full grid-rows-[2.2fr_1fr] landscape:grid-cols-[2.4fr_1fr] landscape:grid-rows-1"
-        >
-          {renderTile(channels[0], 0)}
-          <div
-            className={cn(
-              'grid min-h-0 min-w-0',
-              channels.length === 2
-                ? 'grid-cols-1 grid-rows-1'
-                : channels.length === 3
-                  ? 'grid-cols-2 grid-rows-1 landscape:grid-cols-1 landscape:grid-rows-2'
-                  : 'grid-cols-3 grid-rows-1 landscape:grid-cols-1 landscape:grid-rows-3'
-            )}
-          >
-            {channels.slice(1).map((c, idx) => renderTile(c, idx + 1))}
-          </div>
-        </div>
-      ) : (
-        <div
-          data-nav-start
-          className={cn(
-            'grid h-full w-full',
-            channels.length === 1
-              ? 'grid-cols-1 grid-rows-1'
-              : channels.length === 2
-                ? 'grid-cols-1 grid-rows-2 landscape:grid-cols-2 landscape:grid-rows-1'
-                : 'grid-cols-2 grid-rows-2'
-          )}
-        >
-          {channels.map((c, idx) => renderTile(c, idx))}
-        </div>
-      )}
+      <div data-nav-start className="relative h-full w-full">
+        {channels.map((c, idx) => {
+          const rect = rects[idx];
+          if (!rect) return null;
+          return (
+            <div
+              key={c.Id ?? idx}
+              className="absolute flex"
+              style={{
+                left: `${rect.x * 100}%`,
+                top: `${rect.y * 100}%`,
+                width: `${rect.w * 100}%`,
+                height: `${rect.h * 100}%`,
+              }}
+            >
+              <div className="flex h-full w-full min-h-0 min-w-0 *:h-full *:w-full">
+                {renderTile(c, idx)}
+              </div>
+            </div>
+          );
+        })}
+      </div>
 
       {/* Auto-hiding glass bottom dock */}
       <div
@@ -825,7 +866,7 @@ export function Multiview({
             icon={<BiX />}
             label={t`Exit`}
             onClick={() => {
-              if (native) closeNativeMultiview();
+              stageAdapter?.close();
               onExit();
             }}
           />

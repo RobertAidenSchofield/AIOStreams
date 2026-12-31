@@ -32,8 +32,10 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
+import kotlin.math.roundToInt
 
 internal data class TileStatus(
     val engine: String,
@@ -146,13 +148,19 @@ internal class NativeMultiview(
     private val resolveLocal: (itemId: String) -> IptvPlaybackTarget?,
     private val send: (JsonObject) -> Unit,
     private val onActiveChanged: (Boolean) -> Unit,
+    private val tileFactory: (readAheadSeconds: Int, standbyReconnect: Boolean) -> MultiviewTileSession = { readAhead, standby ->
+        OndaProvider.createMultiviewTile(context, readAhead, standby) ?: ExoMultiviewTileSession(context)
+    },
 ) {
+    private data class TileRect(val x: Float, val y: Float, val w: Float, val h: Float)
+
     private data class TileSpec(
         val id: String,
         val itemId: String?,
         val url: String?,
         val headers: Map<String, String>,
         var audible: Boolean,
+        var rect: TileRect? = null,
     )
 
     private data class ActiveTile(
@@ -162,6 +170,48 @@ internal class NativeMultiview(
         var resolvedHeaders: Map<String, String> = emptyMap(),
         var resolveError: String? = null,
     )
+
+    /** Positions tile wrappers using exact normalized [0..1] rectangles sent over the seam. */
+    private inner class NormalizedStageView(context: Context) : ViewGroup(context) {
+        private var entries: List<Pair<View, TileRect>> = emptyList()
+
+        init {
+            setBackgroundColor(Color.BLACK)
+        }
+
+        fun setTiles(items: List<Pair<View, TileRect>>) {
+            removeAllViews()
+            entries = items
+            for ((view, _) in items) addView(view)
+            requestLayout()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val h = MeasureSpec.getSize(heightMeasureSpec)
+            setMeasuredDimension(w, h)
+            for ((view, r) in entries) {
+                val cw = (r.w * w).roundToInt().coerceAtLeast(0)
+                val ch = (r.h * h).roundToInt().coerceAtLeast(0)
+                view.measure(
+                    MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(ch, MeasureSpec.EXACTLY),
+                )
+            }
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val w = r - l
+            val h = b - t
+            for ((view, rect) in entries) {
+                val left = (rect.x * w).roundToInt()
+                val top = (rect.y * h).roundToInt()
+                val right = ((rect.x + rect.w) * w).roundToInt()
+                val bottom = ((rect.y + rect.h) * h).roundToInt()
+                view.layout(left, top, right, bottom)
+            }
+        }
+    }
 
     val stage: FrameLayout = FrameLayout(context).apply {
         setBackgroundColor(Color.BLACK)
@@ -190,7 +240,18 @@ internal class NativeMultiview(
             "multiview-open", "multiview-update" -> main.post { openOrUpdate(message) }
             "multiview-layout" -> main.post {
                 val next = if (message.str("layout") == LAYOUT_FOCUS) LAYOUT_FOCUS else LAYOUT_GRID
-                if (next != layoutMode) {
+                val rectsObj = message["rects"] as? JsonObject
+                var rectsChanged = false
+                if (rectsObj != null) {
+                    for (tile in tiles) {
+                        val parsed = (rectsObj[tile.spec.id] as? JsonObject)?.toTileRect()
+                        if (parsed != null && parsed != tile.spec.rect) {
+                            tile.spec.rect = parsed
+                            rectsChanged = true
+                        }
+                    }
+                }
+                if (next != layoutMode || rectsChanged) {
                     layoutMode = next
                     if (active) rebuildLayout()
                 }
@@ -220,6 +281,7 @@ internal class NativeMultiview(
                 url = obj.str("url"),
                 headers = headers,
                 audible = obj.bool("audible") == true,
+                rect = (obj["rect"] as? JsonObject)?.toTileRect(),
             )
         }.take(maxTiles())
 
@@ -277,11 +339,18 @@ internal class NativeMultiview(
         (view.parent as? ViewGroup)?.removeView(view)
     }
 
-    /** Arranges live tile views in either `grid` or `focus` layout without restarting streams. */
+    /** Arranges live tile views using explicit normalized rects when provided, or fallback grid/focus. */
     private fun rebuildLayout() {
         tiles.forEach { detach(it.session.view) }
         stage.removeAllViews()
         if (tiles.isEmpty()) return
+
+        if (tiles.all { it.spec.rect != null }) {
+            val normalized = NormalizedStageView(context)
+            normalized.setTiles(tiles.map { wrapTile(it.session.view) to it.spec.rect!! })
+            stage.addView(normalized, MATCH_PARENT, MATCH_PARENT)
+            return
+        }
 
         val landscape = context.resources.configuration.screenWidthDp >= context.resources.configuration.screenHeightDp
         val useFocus = layoutMode == LAYOUT_FOCUS && tiles.size >= 2
@@ -346,8 +415,7 @@ internal class NativeMultiview(
     }
 
     private fun createTileSession(): MultiviewTileSession =
-        OndaProvider.createMultiviewTile(context, readAheadSeconds, standbyReconnect)
-            ?: ExoMultiviewTileSession(context)
+        tileFactory(readAheadSeconds, standbyReconnect)
 
     private fun startTile(tile: ActiveTile, token: Int) {
         tile.resolveError = null
@@ -480,6 +548,15 @@ internal class NativeMultiview(
     private fun JsonObject.str(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.int(name: String) = (this[name] as? JsonPrimitive)?.intOrNull
     private fun JsonObject.bool(name: String) = (this[name] as? JsonPrimitive)?.booleanOrNull
+    private fun JsonObject.num(name: String) = (this[name] as? JsonPrimitive)?.doubleOrNull?.toFloat()
+    private fun JsonObject.toTileRect(): TileRect? {
+        val x = num("x") ?: return null
+        val y = num("y") ?: return null
+        val w = num("w") ?: return null
+        val h = num("h") ?: return null
+        if (w <= 0f || h <= 0f) return null
+        return TileRect(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f), w.coerceIn(0f, 1f), h.coerceIn(0f, 1f))
+    }
 
     companion object {
         private const val TAG = "multiview"

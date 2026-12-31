@@ -255,12 +255,20 @@ export function useNativeIptvUpdates(queryClient: QueryClient): void {
 
 export type MultiviewLayout = 'grid' | 'focus';
 
+export interface MultiviewTileRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface NativeMultiviewTileSpec {
   id: string;
   itemId?: string;
   url?: string;
   headers?: Record<string, string>;
   audible?: boolean;
+  rect?: MultiviewTileRect;
 }
 
 export function openNativeMultiview(
@@ -274,8 +282,11 @@ export function openNativeMultiview(
   shellMultiviewSend('multiview-open', { tiles, ...opts });
 }
 
-export function setNativeMultiviewLayout(layout: MultiviewLayout): void {
-  shellMultiviewSend('multiview-layout', { layout });
+export function setNativeMultiviewLayout(
+  layout: MultiviewLayout,
+  rects?: Record<string, MultiviewTileRect>
+): void {
+  shellMultiviewSend('multiview-layout', rects ? { layout, rects } : { layout });
 }
 
 export function setNativeMultiviewAudio(id: string | null): void {
