@@ -46,11 +46,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AIOStreams">
 
-        <activity android:name=".iptv.DeviceTvActivity"
-            android:enabled="${localTv}" android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
-            android:enableOnBackInvokedCallback="false" />
-
         <!-- Rotating or resizing must not rebuild the page and the player. -->
         <activity
             android:name=".MainActivity"

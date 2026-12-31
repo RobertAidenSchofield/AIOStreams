@@ -58,7 +58,6 @@ android {
     namespace = "io.github.viren070.aiostreams"
 
     defaultConfig {
-        manifestPlaceholders["localTv"] = withOnda.toString()
         applicationId = "io.github.viren070.aiostreams"
         // CI names nightlies and counts builds; release-please keeps version.txt.
         versionName = providers.gradleProperty("aiostreams.version")
@@ -173,4 +172,6 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.okhttp)
     implementation(libs.xz)
+    testImplementation(libs.junit)
+    testImplementation(libs.json)
 }

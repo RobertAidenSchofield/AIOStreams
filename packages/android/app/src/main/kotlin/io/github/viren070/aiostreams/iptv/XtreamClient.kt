@@ -8,9 +8,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.TimeUnit
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -41,7 +38,10 @@ internal data class XtreamChannelEntry(
 )
 
 /** Native Xtream Codes API client (`player_api.php` + `xmltv.php` + timeshift catch-up). */
-internal class XtreamClient(private val config: XtreamConfig) {
+internal class XtreamClient(
+    private val config: XtreamConfig,
+    private val fetcher: IptvFetcher = OkHttpIptvFetcher(),
+) {
     val base: String = normalizeServer(config.server)
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
@@ -75,21 +75,16 @@ internal class XtreamClient(private val config: XtreamConfig) {
 
     private fun <T> open(url: String, timeoutReadMs: Int = 45_000, consume: (InputStream) -> T): T {
         require(isAllowedWebUrl(url)) { "Xtream URL must be http or https" }
-        val ua = config.userAgent.ifBlank { DEFAULT_USER_AGENT }
-        val callClient = httpClient.newBuilder()
-            .readTimeout(timeoutReadMs.toLong(), TimeUnit.MILLISECONDS)
-            .build()
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", ua)
-            .header("Accept", "application/json, application/xml, text/xml, */*")
-            .build()
-        callClient.newCall(req).execute().use { resp ->
-            val code = resp.code
-            if (code == 401 || code == 403) error("Xtream server refused login ($code)")
-            require(code in 200..299) { "Xtream server returned HTTP $code" }
-            return resp.body.byteStream().use(consume)
+        val headers = linkedMapOf(
+            "Accept" to "application/json, application/xml, text/xml, */*",
+            "User-Agent" to config.userAgent.ifBlank { OkHttpIptvFetcher.DEFAULT_USER_AGENT },
+        )
+        var result: T? = null
+        fetcher.open(url, headers, timeoutReadMs) { stream, _ ->
+            result = consume(stream)
         }
+        @Suppress("UNCHECKED_CAST")
+        return result as T
     }
 
     private fun getText(url: String, limitBytes: Long = 32L shl 20): String =
@@ -189,13 +184,6 @@ internal class XtreamClient(private val config: XtreamConfig) {
     }
 
     companion object {
-        internal const val DEFAULT_USER_AGENT = "AIOStreams/1.0 (Linux; Android)"
-        internal val httpClient: OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
         fun normalizeServer(raw: String): String {
             val trimmed = raw.trim()
             val withScheme = if (Regex("""^[a-z][a-z0-9+.-]*://""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {

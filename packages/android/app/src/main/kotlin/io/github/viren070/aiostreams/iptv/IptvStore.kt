@@ -2,26 +2,14 @@ package io.github.viren070.aiostreams.iptv
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.net.Uri
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import android.util.Xml
 import io.github.viren070.aiostreams.logs.AppLog
 import java.io.InputStream
-import java.security.KeyStore
-import java.security.SecureRandom
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
-import okhttp3.Request
-import org.json.JSONArray
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
 
 internal data class IptvSourceRecord(
     val id: String,
@@ -48,7 +36,6 @@ internal data class IptvSourceRecord(
 )
 
 internal data class IptvGroup(
-    val id: String,
     val name: String,
     val count: Int,
 )
@@ -128,7 +115,22 @@ internal data class IptvMatchChannel(
  * mode with batched EPG lookups (zero N+1 queries), in-memory metadata caches, and
  * per-profile scoping so IPTV stays on one chosen profile.
  */
-internal class IptvStore(private val context: Context) {
+internal class IptvStore(
+    private val openDb: () -> SQLiteDatabase,
+    private val fetcher: IptvFetcher,
+    private val secrets: SecretBox,
+    private val xmlFactory: () -> XmlPullParser = { Xml.newPullParser() },
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    constructor(context: Context) : this(
+        openDb = {
+            val file = context.applicationContext.noBackupFilesDir.resolve("native-iptv.db")
+            SQLiteDatabase.openOrCreateDatabase(file, null)
+        },
+        fetcher = OkHttpIptvFetcher.forAndroid(context),
+        secrets = AndroidEnvelopeSecretBox(context),
+    )
+
     private val writeLock = Any()
     private val cacheLock = Any()
     private val guideInfoCache = hashMapOf<String, IptvGuideInfo>()
@@ -137,8 +139,7 @@ internal class IptvStore(private val context: Context) {
     private val shortEpgFetched = hashMapOf<Long, Long>()
 
     private val db: SQLiteDatabase by lazy {
-        val file = context.noBackupFilesDir.resolve("native-iptv.db")
-        SQLiteDatabase.openOrCreateDatabase(file, null).apply {
+        openDb().apply {
             runCatching { enableWriteAheadLogging() }
             rawQuery("PRAGMA synchronous = NORMAL", null).close()
             rawQuery("PRAGMA temp_store = MEMORY", null).close()
@@ -248,73 +249,9 @@ internal class IptvStore(private val context: Context) {
         groupsCache.clear()
     }
 
-    /** Master KEK in AndroidKeyStore — used only once per app process to wrap/unwrap the DEK. */
-    private val masterKey: SecretKey by lazy {
-        val alias = "aiostreams-native-iptv-v1"
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        ks.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
-            init(
-                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build()
-            )
-            generateKey()
-        }
-    }
+    private fun seal(value: String): ByteArray = secrets.seal(value)
 
-    /** Fast in-memory AES-256 DEK protected at rest by AndroidKeyStore envelope wrapping. */
-    private val dataKey: SecretKey by lazy {
-        val prefs = context.getSharedPreferences("native-iptv-keys", Context.MODE_PRIVATE)
-        val wrapped = prefs.getString("dek_v1", null)
-        if (wrapped != null) {
-            val raw = runCatching {
-                val bytes = Base64.decode(wrapped, Base64.NO_WRAP)
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(128, bytes, 0, 12))
-                cipher.doFinal(bytes, 12, bytes.size - 12)
-            }.getOrNull()
-            if (raw != null && raw.size == 32) return@lazy SecretKeySpec(raw, "AES")
-        }
-        val fresh = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, masterKey)
-        val sealed = cipher.iv + cipher.doFinal(fresh)
-        prefs.edit().putString("dek_v1", Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
-        SecretKeySpec(fresh, "AES")
-    }
-
-    /** Prefix byte `0x02` marks DEK-sealed blobs; legacy blobs without it fall back to masterKey. */
-    private fun seal(value: String): ByteArray {
-        if (value.isEmpty()) return ByteArray(0)
-        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, dataKey, GCMParameterSpec(128, iv))
-        val ct = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        return ByteArray(1 + 12 + ct.size).apply {
-            this[0] = ENVELOPE_V2
-            System.arraycopy(iv, 0, this, 1, 12)
-            System.arraycopy(ct, 0, this, 13, ct.size)
-        }
-    }
-
-    private fun open(bytes: ByteArray?): String {
-        if (bytes == null || bytes.isEmpty()) return ""
-        if (bytes.size > 13 && bytes[0] == ENVELOPE_V2) {
-            return runCatching {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(128, bytes, 1, 12))
-                String(cipher.doFinal(bytes, 13, bytes.size - 13), Charsets.UTF_8)
-            }.getOrDefault("")
-        }
-        if (bytes.size <= 12) return ""
-        return runCatching {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(128, bytes, 0, 12))
-            String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
-        }.getOrDefault("")
-    }
+    private fun open(bytes: ByteArray?): String = secrets.open(bytes)
 
     private fun encodeHeaders(headers: Map<String, String>): ByteArray {
         if (headers.isEmpty()) return ByteArray(0)
@@ -366,25 +303,7 @@ internal class IptvStore(private val context: Context) {
     }
 
     private fun readUri(uri: String, headers: Map<String, String> = emptyMap(), consume: (InputStream, String) -> Unit) {
-        if (uri.startsWith("content://")) {
-            val stream = context.contentResolver.openInputStream(Uri.parse(uri))
-                ?: error("Could not open local file")
-            stream.use { consume(it, uri) }
-            return
-        }
-        require(isAllowedWebUrl(uri)) { "Source URL must be http or https" }
-        val reqBuilder = Request.Builder().url(uri)
-        var hasUa = false
-        for ((k, v) in headers) {
-            if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
-            reqBuilder.header(k, v)
-        }
-        if (!hasUa) reqBuilder.header("User-Agent", XtreamClient.DEFAULT_USER_AGENT)
-        XtreamClient.httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            val code = resp.code
-            require(code in 200..299) { "HTTP $code while loading source" }
-            resp.body.byteStream().use { consume(it, resp.request.url.toString()) }
-        }
+        fetcher.open(uri, headers, OkHttpIptvFetcher.DEFAULT_READ_TIMEOUT_MS, consume)
     }
 
     fun listSources(profileKey: String = ""): List<IptvSourceRecord> {
@@ -513,7 +432,7 @@ internal class IptvStore(private val context: Context) {
     }
 
     fun refreshDueSources(): Boolean {
-        val now = System.currentTimeMillis()
+        val now = clock()
         val due = listSources().filter {
             it.enabled && (it.lastSyncMs == 0L || now - it.lastSyncMs >= it.refreshHours * 3_600_000L)
         }
@@ -529,7 +448,7 @@ internal class IptvStore(private val context: Context) {
     /** Downloads & parses playlist + XMLTV off-lock, then atomically swaps rows into SQLite. */
     fun refreshSource(id: String): IptvSourceRecord {
         val source = getSource(id) ?: error("IPTV source not found")
-        val now = System.currentTimeMillis()
+        val now = clock()
         try {
             val parsedChannels = mutableListOf<ParsedChannel>()
             val discoveredEpgUrls = linkedSetOf<String>()
@@ -548,7 +467,8 @@ internal class IptvStore(private val context: Context) {
                         password = source.password,
                         format = source.format,
                         userAgent = source.userAgent,
-                    )
+                    ),
+                    fetcher,
                 )
                 val account = client.verifyAccount()
                 val preferredFormat = if (source.format in account.allowedFormats) source.format
@@ -704,7 +624,7 @@ internal class IptvStore(private val context: Context) {
                 runCatching {
                     readUri(epgUrl, sourceHeaders) { stream, _ ->
                         parseXmltv(
-                            xml = Xml.newPullParser(),
+                            xml = xmlFactory(),
                             input = stream,
                             nowMs = now,
                             pastWindowMs = pastWindowMs,
@@ -899,7 +819,7 @@ internal class IptvStore(private val context: Context) {
         ).use { c ->
             while (c.moveToNext()) {
                 val name = c.getString(0)
-                out.add(IptvGroup(id = "local-iptv:grp:$name", name = name, count = c.getInt(1)))
+                out.add(IptvGroup(name = name, count = c.getInt(1)))
             }
         }
         synchronized(cacheLock) { groupsCache[profileKey] = out }
@@ -912,7 +832,7 @@ internal class IptvStore(private val context: Context) {
         synchronized(cacheLock) {
             guideInfoCache[profileKey]?.let { return it }
         }
-        val now = System.currentTimeMillis()
+        val now = clock()
         val filter = if (profileKey.isNotBlank()) "AND profile_key = ?" else ""
         val args = if (profileKey.isNotBlank()) arrayOf(profileKey) else null
         val info = db.rawQuery(
@@ -1102,7 +1022,7 @@ internal class IptvStore(private val context: Context) {
             val streamId = target.extId.removePrefix("xc:").toIntOrNull() ?: continue
             val client = sourcesById[target.sourceId] ?: run {
                 val src = getSource(target.sourceId) ?: continue
-                XtreamClient(XtreamConfig(src.server, src.username, src.password, src.format, src.userAgent))
+                XtreamClient(XtreamConfig(src.server, src.username, src.password, src.format, src.userAgent), fetcher)
                     .also { sourcesById[target.sourceId] = it }
             }
             val epgKey = target.epgId.ifBlank { target.extId }
@@ -1189,62 +1109,6 @@ internal class IptvStore(private val context: Context) {
                 IptvPlaybackTarget(liveUrl, headers, true, chName, chId)
             }
         }
-    }
-
-    fun fetchScores(league: String, dateYyyymmdd: String): List<IptvScoreFixture> {
-        val path = SPORTS_LEAGUES[league] ?: error("Unsupported league $league")
-        val cleanDate = dateYyyymmdd.filter(Char::isDigit).take(8)
-        val url = buildString {
-            append("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard")
-            if (cleanDate.length == 8) append("?dates=$cleanDate")
-        }
-        val out = mutableListOf<IptvScoreFixture>()
-        readUri(url) { stream, _ ->
-            val root = JSONObject(boundedStream(stream, 6L shl 20).bufferedReader(Charsets.UTF_8).readText())
-            val events = root.optJSONArray("events") ?: JSONArray()
-            for (i in 0 until events.length()) {
-                val e = events.optJSONObject(i) ?: continue
-                val comp = e.optJSONArray("competitions")?.optJSONObject(0) ?: continue
-                val sides = comp.optJSONArray("competitors") ?: continue
-                if (sides.length() < 2) continue
-                var homeObj: JSONObject? = null
-                var awayObj: JSONObject? = null
-                for (j in 0 until sides.length()) {
-                    val s = sides.optJSONObject(j) ?: continue
-                    if (s.optString("homeAway") == "home") homeObj = s else awayObj = s
-                }
-                val h = homeObj ?: sides.optJSONObject(0) ?: continue
-                val a = awayObj ?: sides.optJSONObject(1) ?: continue
-                fun aliasesOf(side: JSONObject): List<String> {
-                    val t = side.optJSONObject("team") ?: return emptyList()
-                    return listOf("displayName", "shortDisplayName", "name", "location", "abbreviation")
-                        .mapNotNull { t.optString(it).takeIf(String::isNotBlank) }
-                        .distinct()
-                }
-                val statusType = e.optJSONObject("status")?.optJSONObject("type")
-                val state = statusType?.optString("state", "pre") ?: "pre"
-                val statusText = statusType?.optString("shortDetail", "") ?: ""
-                val startMs = parseIsoUtc(e.optString("date")) ?: 0L
-                val hTeam = h.optJSONObject("team")
-                val aTeam = a.optJSONObject("team")
-                out.add(
-                    IptvScoreFixture(
-                        id = e.optString("id"),
-                        league = league,
-                        startMs = startMs,
-                        state = state,
-                        status = statusText,
-                        homeName = hTeam?.optString("displayName").orEmpty(),
-                        homeScore = h.optString("score"),
-                        homeAliases = aliasesOf(h),
-                        awayName = aTeam?.optString("displayName").orEmpty(),
-                        awayScore = a.optString("score"),
-                        awayAliases = aliasesOf(a),
-                    )
-                )
-            }
-        }
-        return out
     }
 
     fun searchMatchChannels(profileKey: String, teams: List<List<String>>, startMs: Long): List<IptvMatchChannel> {
@@ -1418,19 +1282,5 @@ internal class IptvStore(private val context: Context) {
 
     companion object {
         private const val TAG = "iptv"
-        private const val ENVELOPE_V2: Byte = 2
-
-        val SPORTS_LEAGUES = linkedMapOf(
-            "NFL" to "football/nfl",
-            "NBA" to "basketball/nba",
-            "MLB" to "baseball/mlb",
-            "NHL" to "hockey/nhl",
-            "WNBA" to "basketball/wnba",
-            "MLS" to "soccer/usa.1",
-            "Premier League" to "soccer/eng.1",
-            "LaLiga" to "soccer/esp.1",
-            "Champions League" to "soccer/uefa.champions",
-            "College Football" to "football/college-football",
-        )
     }
 }
