@@ -27,7 +27,13 @@ export function Cover({
     'loading'
   );
   React.useEffect(() => {
-    if (!hidden) setGone(false);
+    if (!hidden) {
+      setGone(false);
+      return;
+    }
+    // Fallback when animations are disabled on the device and transitionend never fires.
+    const timer = setTimeout(() => setGone(true), 750);
+    return () => clearTimeout(timer);
   }, [hidden]);
   if (gone) return null;
 

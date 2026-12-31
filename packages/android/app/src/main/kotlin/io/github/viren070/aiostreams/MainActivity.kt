@@ -151,6 +151,10 @@ class MainActivity : ComponentActivity() {
         // The page is dark whatever the system's theme, so the bars keep light icons.
         val dark = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { true }
         enableEdgeToEdge(dark, dark)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         // Even this starts the WebView's own process.
         if (!own) WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG || BuildConfig.INSPECTABLE)
 

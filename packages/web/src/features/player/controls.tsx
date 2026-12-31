@@ -389,9 +389,9 @@ export function PlayerControls({
   });
 
   const fade =
-    'pointer-events-none opacity-0 group-data-[visible]/controls:pointer-events-auto group-data-[visible]/controls:opacity-100';
+    'pointer-events-none invisible opacity-0 [transition:opacity_300ms,visibility_0s_300ms] group-data-[visible]/controls:pointer-events-auto group-data-[visible]/controls:visible group-data-[visible]/controls:opacity-100 group-data-[visible]/controls:[transition:opacity_300ms,visibility_0s]';
   const barFade =
-    'pointer-events-none opacity-0 group-data-[visible]/controls:opacity-100 group-data-[visible]/controls:[&>*]:pointer-events-auto';
+    'pointer-events-none invisible opacity-0 [transition:opacity_300ms,visibility_0s_300ms] group-data-[visible]/controls:visible group-data-[visible]/controls:opacity-100 group-data-[visible]/controls:[transition:opacity_300ms,visibility_0s] group-data-[visible]/controls:[&>*]:pointer-events-auto';
   const isEpisode = item.Type === 'Episode';
   const listsEpisodes = isEpisode && !!item.SeriesId && !!onEpisode;
   const listsChapters = (player.chapters?.length ?? 0) > 1;
@@ -520,7 +520,7 @@ export function PlayerControls({
       <div
         data-ui="player-top-bar"
         className={cn(
-          'absolute inset-x-0 top-0 flex items-center gap-3 bg-gradient-to-b from-black/80 to-transparent pb-12 ps-[max(0.75rem,env(safe-area-inset-left))] pe-[max(0.75rem,env(safe-area-inset-right))] pt-[calc(0.75rem+env(safe-area-inset-top))] transition-opacity duration-300 sm:ps-[max(1.25rem,env(safe-area-inset-left))] sm:pe-[max(1.25rem,env(safe-area-inset-right))] sm:pt-[calc(1.25rem+env(safe-area-inset-top))]',
+          'absolute inset-x-0 top-0 flex items-center gap-3 bg-gradient-to-b from-black/80 to-transparent pb-12 ps-[max(0.75rem,env(safe-area-inset-left))] pe-[max(0.75rem,env(safe-area-inset-right))] pt-[calc(0.75rem+env(safe-area-inset-top))] sm:ps-[max(1.25rem,env(safe-area-inset-left))] sm:pe-[max(1.25rem,env(safe-area-inset-right))] sm:pt-[calc(1.25rem+env(safe-area-inset-top))]',
           barFade
         )}
       >
@@ -674,7 +674,7 @@ export function PlayerControls({
         ref={bottomBar}
         data-ui="player-bottom-bar"
         className={cn(
-          'absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pb-[calc(0.5rem+env(safe-area-inset-bottom))] ps-[max(0.75rem,env(safe-area-inset-left))] pe-[max(0.75rem,env(safe-area-inset-right))] pt-16 transition-opacity duration-300 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:ps-[max(1.25rem,env(safe-area-inset-left))] sm:pe-[max(1.25rem,env(safe-area-inset-right))]',
+          'absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pb-[calc(0.5rem+env(safe-area-inset-bottom))] ps-[max(0.75rem,env(safe-area-inset-left))] pe-[max(0.75rem,env(safe-area-inset-right))] pt-16 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:ps-[max(1.25rem,env(safe-area-inset-left))] sm:pe-[max(1.25rem,env(safe-area-inset-right))]',
           barFade
         )}
       >

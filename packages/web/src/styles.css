@@ -160,7 +160,8 @@ html.see-through[data-keyboard-pans]:not(.playing):not([data-video-hole]) {
 }
 
 /* Important so custom CSS can't cover the video beneath the page. */
-html.playing .page-background {
+html.playing .page-background,
+html.playing [data-ui='top-tabs'] {
   display: none !important;
 }
 
