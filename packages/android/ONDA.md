@@ -10,6 +10,7 @@ This branch integrates **Onda Engine** and **Native IPTV** directly into the mai
   - **M3U / M3U8 playlists** (URL or local `content://` file picker), auto-discovered `url-tvg` / `x-tvg-url`, `#EXTGRP`, `#EXTVLCOPT` User-Agent/Referer, `#KODIPROP` headers, and Kodi/TiviMate/Flussonic/Xtream catch-up templates.
   - **Xtream Codes** accounts (`player_api.php`, live categories, live streams, `xmltv.php` EPG, and timeshift catch-up URLs).
   - Streaming XMLTV `.xml` / `.xml.gz` EPG parser with channel display-name matching, per-channel guide ID overrides, favourites, channel numbers, and built-in ESPN Match Scores lookup.
+- **Sports discovery** uses the same competition catalog and parsers on web and Android. The Android `iptv-sports` bridge fetches ESPN scoreboards, summaries and standings when the server endpoints are unavailable. Only live fixtures offer playback and Multiview. Team and league follows use profile-scoped browser storage.
 - **Onda Engine Adapter (`OndaEngineAdapter.kt`)**:
   - Automatic (`Onda → ExoPlayer → mpv`) or manual engine selection in **Settings → Player**.
   - Configurable **Standby live reconnect** and **Live read-ahead buffer** (`4s / 8s / 15s / 30s`).
@@ -58,5 +59,5 @@ And from the repo root, run the web typecheck and test suite:
 
 ```sh
 pnpm -F @aiostreams/web typecheck
-pnpm -F @aiostreams/web test
+node --import tsx --test packages/core/src/builtins/m3u/sports.test.ts packages/web/test/*.test.ts
 ```

@@ -43,6 +43,7 @@ val withOnda = ondaRootPath != null
 val ondaAbis = listOf("armeabi-v7a", "arm64-v8a")
 
 android {
+    sourceSets.getByName("main").assets.srcDir("../../core/src/builtins/m3u/sports-data")
     if (withOnda) {
         val root = rootProject.file(ondaRootPath!!)
         val jni = root.resolve("android/app/src/main/jniLibs")

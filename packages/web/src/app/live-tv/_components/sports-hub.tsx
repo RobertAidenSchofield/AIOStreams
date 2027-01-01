@@ -1,6 +1,5 @@
 import React from 'react';
 import { ph, t } from '@lingui/core/macro';
-import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
 import {
   BiCheck,
   BiGridAlt,
@@ -9,19 +8,12 @@ import {
   BiPlus,
   BiX,
 } from 'react-icons/bi';
-import {
-  sportsLeagues,
-  type Fixture,
-  type League,
-} from '@aiostreams/core/src/builtins/m3u/sports';
+import { Scores, type Picks } from './sports-scores';
 import type { BaseItemDto } from '@/lib/jellyfin/types';
 import { useSession } from '@/lib/jellyfin/session';
-import { useKey, useLiveTvView } from '@/lib/jellyfin/queries';
-import { usePageShown } from '@/lib/page-shown';
 import { useAction } from '@/lib/input';
 import { closePlayback } from '@/lib/playback/session';
 import { posterUrl } from '@/lib/artwork/urls';
-import { clockTime } from '@/lib/format';
 import { BarButton } from '@/components/filter-bar';
 import {
   ALL,
@@ -31,294 +23,13 @@ import {
 import {
   closeNativeMultiview,
   hasNativeMultiview,
-  nativeScores,
   useNativeMultiviewState,
   type MultiviewLayout,
 } from '@/lib/iptv/native';
-import { hasRemoteLiveTvView } from '@/lib/live-tv/catalog';
-import { useLiveTvCatalog } from '@/lib/live-tv/adapters';
-import { createSportsDiscovery } from '@/lib/live-tv/sports-discovery';
 import { Multiview } from './multiview';
-import { localDay } from './guide-time';
 import { cn } from '@aiostreams/ui/core/styling';
 
 type Mode = 'scores' | 'choose' | 'watch';
-type Picks = {
-  selected: BaseItemDto[];
-  maxTiles: number;
-  toggle: (channel: BaseItemDto) => void;
-  play: (channel: BaseItemDto) => void;
-};
-
-function Actions({
-  channel,
-  selected,
-  maxTiles,
-  toggle,
-  play,
-}: Picks & { channel: BaseItemDto }) {
-  const picked = selected.some((c) => c.Id === channel.Id);
-  return (
-    <div className="flex flex-wrap gap-2">
-      <BarButton onClick={() => play(channel)}>{t`Watch live`}</BarButton>
-      <BarButton
-        aria-pressed={picked}
-        disabled={!picked && selected.length >= maxTiles}
-        onClick={() => toggle(channel)}
-      >
-        {picked ? t`Remove` : t`+ Multiview`}
-      </BarButton>
-    </div>
-  );
-}
-
-function useSportsDiscovery() {
-  const { client } = useSession();
-  const { catalog, nativeEnabled } = useLiveTvCatalog();
-  return React.useMemo(
-    () =>
-      createSportsDiscovery({
-        catalog,
-        scoreboard: {
-          fetchPrimary: (league, date, signal) =>
-            client.get<Fixture[]>('/LiveTv/Scores', { league, date }, signal),
-          fetchFallback: nativeEnabled
-            ? (league, date) => nativeScores(league, date)
-            : undefined,
-        },
-      }),
-    [catalog, client, nativeEnabled]
-  );
-}
-
-function Broadcasts({ game, ...picks }: Picks & { game: Fixture }) {
-  const discovery = useSportsDiscovery();
-  const view = useLiveTvView();
-  const hasServerChannels = hasRemoteLiveTvView(view.data);
-  const shown = usePageShown();
-  const [scan, setScan] = React.useState(true);
-  const result = useInfiniteQuery({
-    queryKey: [
-      ...useKey(),
-      'sports-epg',
-      game.id,
-      game.start,
-      game.home.name,
-      game.away.name,
-      hasServerChannels,
-    ],
-    initialPageParam: 0,
-    enabled: shown,
-    staleTime: 60000,
-    retry: 1,
-    queryFn: ({ pageParam, signal }) =>
-      discovery.scanBroadcastPage({
-        game,
-        offset: pageParam,
-        limit: 100,
-        hasServerChannels,
-        signal,
-      }),
-    getNextPageParam: (last) => last.next,
-  });
-  const { data, hasNextPage, isFetching, isError, fetchNextPage } = result;
-  const last = data?.pages.at(-1);
-  const combined = new Map<
-    string,
-    {
-      id: string;
-      rank: number;
-      distance: number;
-      channel: BaseItemDto;
-      programme?: BaseItemDto;
-    }
-  >();
-  for (const row of data?.pages.flatMap((p) => p.matches) ?? []) {
-    if (!combined.has(row.id)) combined.set(row.id, row);
-  }
-  const rows = [...combined.values()].sort(
-    (a, b) => a.rank - b.rank || a.distance - b.distance
-  );
-  const searching = isFetching;
-  const failed = isError && !rows.length;
-  React.useEffect(() => {
-    if (!shown || !scan || isFetching || isError || !hasNextPage) return;
-    const timer = setTimeout(() => void fetchNextPage(), 250);
-    return () => clearTimeout(timer);
-  }, [
-    shown,
-    scan,
-    isFetching,
-    isError,
-    hasNextPage,
-    fetchNextPage,
-    last?.checked,
-  ]);
-  return (
-    <div className="space-y-3 rounded-b-xl bg-white/5 p-3">
-      <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
-        {last && last.total > 0
-          ? t`Checked ${ph({ checked: last.checked })} of ${ph({ total: last.total })} channels`
-          : t`Found ${ph({ count: rows.length })} matching channels`}
-        {hasNextPage && !isError && (
-          <BarButton onClick={() => setScan(!scan)}>
-            {scan ? t`Pause search` : t`Continue search`}
-          </BarButton>
-        )}
-        {!searching && !failed && !hasNextPage && (
-          <BarButton onClick={() => void result.refetch()}>
-            {t`Search again`}
-          </BarButton>
-        )}
-        {failed && (
-          <BarButton onClick={() => void result.refetch()}>
-            {t`Guide unavailable. Retry`}
-          </BarButton>
-        )}
-      </div>
-      {!rows.length && !searching && !failed && !hasNextPage && (
-        <p>{t`No listing names both teams near kickoff. Try the channel list.`}</p>
-      )}
-      {rows.map(({ channel, programme, rank, id }) => (
-        <div
-          key={id}
-          className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3"
-        >
-          <div>
-            <strong>{channel.Name}</strong>
-            <p className="text-sm text-[--muted]">
-              {programme?.StartDate &&
-                clockTime(Date.parse(programme.StartDate))}{' '}
-              {programme?.Name}
-            </p>
-            {rank >= 3 && (
-              <p className="text-xs">
-                {rank === 3
-                  ? t`Possible match from description`
-                  : t`Channel name only`}
-              </p>
-            )}
-          </div>
-          <Actions channel={channel} {...picks} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function Scores(picks: Picks) {
-  const discovery = useSportsDiscovery();
-  const { nativeEnabled } = useLiveTvCatalog();
-  const shown = usePageShown();
-  const [league, setLeague] = React.useState<League>('NFL');
-  const [offset, setOffset] = React.useState(0);
-  const [selected, setSelected] = React.useState('');
-  const day = new Date(localDay(Date.now(), offset));
-  const date = [
-    day.getFullYear(),
-    String(day.getMonth() + 1).padStart(2, '0'),
-    String(day.getDate()).padStart(2, '0'),
-  ].join('');
-  const query = useQuery({
-    queryKey: [...useKey(), 'scores', league, date, nativeEnabled],
-    queryFn: ({ signal }) => discovery.loadScoreboard(league, date, signal),
-    enabled: shown,
-    refetchInterval: (current) =>
-      shown &&
-      (offset === 0 || current.state.data?.some((game) => game.state === 'in'))
-        ? 30000
-        : false,
-    retry: 1,
-    staleTime: 25000,
-  });
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          className="rounded-full bg-neutral-800 px-3 py-2"
-          aria-label={t`League`}
-          value={league}
-          onChange={(e) => {
-            setLeague(e.target.value as League);
-            setSelected('');
-          }}
-        >
-          {Object.keys(sportsLeagues).map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-        {[-1, 0, 1].map((n, i) => (
-          <BarButton
-            className="aria-pressed:bg-white/25"
-            key={n}
-            aria-pressed={offset === n}
-            onClick={() => {
-              setOffset(n);
-              setSelected('');
-            }}
-          >
-            {[t`Yesterday`, t`Today`, t`Tomorrow`][i]}
-          </BarButton>
-        ))}
-        <span className="text-xs text-[--muted]">
-          ESPN {query.dataUpdatedAt > 0 && clockTime(query.dataUpdatedAt)}
-        </span>
-      </div>
-      {query.isLoading && <p>{t`Loading scores…`}</p>}
-      {query.isError && (
-        <BarButton
-          onClick={() => void query.refetch()}
-        >{t`Scores unavailable. Retry`}</BarButton>
-      )}
-      {query.data?.length === 0 && (
-        <p>{t`No games for this league on this date.`}</p>
-      )}
-      {query.data?.map((game) => (
-        <section
-          key={game.id}
-          className="overflow-hidden rounded-xl border border-white/10"
-        >
-          <button
-            type="button"
-            aria-expanded={selected === game.id}
-            onClick={() => setSelected(selected === game.id ? '' : game.id)}
-            className="flex w-full flex-wrap items-center gap-3 bg-white/5 p-4 text-start hover:bg-white/10"
-          >
-            <span className="min-w-0 flex-1 space-y-1">
-              {[game.away, game.home].map((team) => (
-                <span
-                  className="flex justify-between gap-2 font-semibold"
-                  key={team.name}
-                >
-                  <span>{team.name}</span>
-                  <span className="tabular-nums">
-                    {game.state !== 'pre' && team.score}
-                  </span>
-                </span>
-              ))}
-            </span>
-            <span className="flex flex-col items-end gap-1 text-sm">
-              <span
-                className={
-                  game.state === 'in'
-                    ? 'font-bold text-red-400'
-                    : 'text-[--muted]'
-                }
-              >
-                {game.state === 'pre' ? clockTime(game.start) : game.status}
-              </span>
-              <span>
-                {selected === game.id ? t`Hide channels` : t`Find channels`}
-              </span>
-            </span>
-          </button>
-          {selected === game.id && <Broadcasts game={game} {...picks} />}
-        </section>
-      ))}
-    </>
-  );
-}
-
 /** Visual tile-grid Multiview channel picker with group filters, logos, and fast search. */
 function Choose(picks: Picks) {
   const { client } = useSession();

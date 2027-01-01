@@ -32,7 +32,9 @@ class IptvChannel(
     private val pickLocalFile: (callback: (uri: String?) -> Unit) -> Unit,
 ) {
     private val store = IptvStore(context.applicationContext)
-    private val sportsFeed = SportsFeed(OkHttpIptvFetcher.forAndroid(context))
+    private val sportsFeed = SportsFeed(OkHttpIptvFetcher.forAndroid(context)) {
+        context.assets.open("leagues.json").bufferedReader().use { it.readText() }
+    }
     private val readWorker = Executors.newFixedThreadPool(3) { Thread(it, "native-iptv-read") }
     private val syncWorker = Executors.newSingleThreadExecutor {
         Thread(it, "native-iptv-sync").apply { priority = Thread.NORM_PRIORITY - 1 }
@@ -231,6 +233,9 @@ class IptvChannel(
                 store.setGuideOverride(chId, msg.str("epgId").orEmpty())
                 buildJsonObject { put("updated", true) }
             }
+            "iptv-sports" -> JsonPrimitive(sportsFeed.fetch(
+                msg.str("league").orEmpty(), msg.str("feed").orEmpty(), msg.str("value").orEmpty()
+            ))
             "iptv-scores" -> {
                 val league = msg.str("league") ?: "NFL"
                 val date = msg.str("date").orEmpty()

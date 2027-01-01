@@ -1,28 +1,26 @@
-// Shared by the score endpoint and the Live TV web app. Only these provider
-// paths are allowed. No playlist data is sent to the scoreboard provider.
-export const sportsLeagues = {
-  NFL: 'football/nfl',
-  NBA: 'basketball/nba',
-  MLB: 'baseball/mlb',
-  NHL: 'hockey/nhl',
-  WNBA: 'basketball/wnba',
-  MLS: 'soccer/usa.1',
-  'Premier League': 'soccer/eng.1',
-  LaLiga: 'soccer/esp.1',
-  'Champions League': 'soccer/uefa.champions',
-  'College Football': 'football/college-football',
-} as const;
-export type League = keyof typeof sportsLeagues;
+// Catalog and team aliases adapted from Onda Player's SportsCatalog and SportsTeamAliases.
+import leagues from './sports-data/leagues.json' with { type: 'json' };
+import aliases from './sports-data/aliases.json' with { type: 'json' };
+export const sportsLeagues = leagues;
+export type League = keyof typeof leagues;
 export type Team = { name: string; aliases: string[]; score: string };
 export type Fixture = {
   id: string;
+  eventId?: string;
+  league?: League;
   start: number;
   state: 'pre' | 'in' | 'post';
   status: string;
   home: Team;
   away: Team;
+  competition?: string;
+  venue?: string;
+  session?: string;
+  unavailable?: boolean;
 };
-type Competitor = {
+
+type Side = {
+  id?: string;
   homeAway?: string;
   team?: {
     displayName?: string;
@@ -30,66 +28,142 @@ type Competitor = {
     name?: string;
     abbreviation?: string;
   };
+  athlete?: { displayName?: string; shortName?: string };
   score?: string | number;
+  linescores?: { value: number }[];
 };
-type EventData = {
+type Competition = {
   id?: string;
   date?: string;
-  status?: { type?: { state?: string; shortDetail?: string } };
-  competitions?: { competitors?: Competitor[] }[];
+  status?: { type?: { name?: string; state?: string; shortDetail?: string } };
+  competitors?: Side[];
+  type?: { abbreviation?: string };
+  round?: { displayName?: string };
+  venue?: { fullName?: string };
+};
+type EventData = Competition & {
+  name?: string;
+  competitions?: Competition[];
+  groupings?: { grouping?: { slug?: string }; competitions?: Competition[] }[];
 };
 
-function team(entry: Competitor | undefined): Team | undefined {
-  const info = entry?.team;
-  if (typeof info?.displayName !== 'string' || !info.displayName.trim()) return;
+function team(side?: Side): Team | undefined {
+  const info = side?.team;
+  const name = info?.displayName ?? side?.athlete?.displayName;
+  if (
+    !side ||
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name === 'TBD' ||
+    side.id?.startsWith('-')
+  )
+    return;
   return {
-    name: info.displayName,
+    name,
     aliases: [
-      info.displayName,
-      info.shortDisplayName,
-      info.name,
-      info.abbreviation,
+      name,
+      info?.shortDisplayName,
+      info?.name,
+      info?.abbreviation,
+      side.athlete?.shortName,
     ].filter((s): s is string => typeof s === 'string' && !!s.trim()),
     score:
-      typeof entry?.score === 'number' || typeof entry?.score === 'string'
-        ? String(entry.score)
-        : '',
+      typeof side.score === 'number' || typeof side.score === 'string'
+        ? String(side.score)
+        : (side.linescores?.map((s) => s.value).join(' ') ?? ''),
   };
 }
-export function parseScoreboard(input: unknown): Fixture[] {
+
+// Tennis and racing return the entire tournament/weekend for a one-day query.
+const feedDay = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+function onFeedDay(start: number, date: string) {
+  const parts = feedDay.formatToParts(start);
+  return (
+    ['year', 'month', 'day']
+      .map((key) => parts.find((p) => p.type === key)?.value)
+      .join('') === date
+  );
+}
+
+export function parseScoreboard(
+  input: unknown,
+  league?: League,
+  date?: string
+): Fixture[] {
   const events = (input as { events?: EventData[] } | null)?.events;
   if (!Array.isArray(events)) throw new Error('Unavailable scoreboard');
   const result: Fixture[] = [];
+  const path = league ? leagues[league] : '';
+  const tennis = path.startsWith('tennis/');
+  const racing = path.startsWith('racing/');
+  const combat = path.startsWith('mma/');
   for (const event of events) {
-    const start = Date.parse(event?.date ?? '');
-    const competitors = event?.competitions?.[0]?.competitors;
-    if (
-      !Array.isArray(competitors) ||
-      !Number.isFinite(start) ||
-      typeof event?.id !== 'string'
-    )
-      continue;
-    const home = team(competitors.find((c) => c?.homeAway === 'home'));
-    const away = team(competitors.find((c) => c?.homeAway === 'away'));
-    if (!home || !away) continue;
-    const type = event.status?.type;
-    const state =
-      type?.state === 'in' || type?.state === 'post' ? type.state : 'pre';
-    result.push({
-      start,
-      home,
-      away,
-      id: event.id,
-      state,
-      status: typeof type?.shortDetail === 'string' ? type.shortDetail : '',
-    });
+    if (typeof event?.id !== 'string') continue;
+    const draw = path === 'tennis/atp' ? 'mens-singles' : 'womens-singles';
+    const competitions = tennis
+      ? event.groupings?.find((g) => g.grouping?.slug === draw)?.competitions
+      : event.competitions;
+    if (!Array.isArray(competitions)) continue;
+    for (const c of competitions) {
+      if (!c) continue;
+      const start = Date.parse(c.date ?? event.date ?? '');
+      const id = tennis || racing || combat ? c.id : event.id;
+      if (
+        !id ||
+        !Number.isFinite(start) ||
+        ((tennis || racing) && date && !onFeedDay(start, date))
+      )
+        continue;
+      if (tennis && /qualifying/i.test(c.round?.displayName ?? '')) continue;
+      const sides = c.competitors ?? [];
+      if (!Array.isArray(sides)) continue;
+      const session = racing ? c.type?.abbreviation : undefined;
+      if (racing && (!session || !event.name)) continue;
+      const home = racing
+        ? { name: event.name!, score: '', aliases: [league!] }
+        : team(
+            sides.find((s) => s?.homeAway === 'home') ??
+              (combat ? sides[0] : undefined)
+          );
+      const away = racing
+        ? { name: session!, score: '', aliases: [session!] }
+        : team(
+            sides.find((s) => s?.homeAway === 'away') ??
+              (combat ? sides[1] : undefined)
+          );
+      if (!home || !away) continue;
+      const type = c.status?.type ?? event.status?.type;
+      result.push({
+        id,
+        eventId: event.id,
+        league,
+        start,
+        home,
+        away,
+        session,
+        competition: tennis || combat ? event.name : undefined,
+        venue: c.venue?.fullName,
+        unavailable: /CANCEL|POSTPON|SUSPEND|ABANDON/.test(type?.name ?? ''),
+        state:
+          type?.state === 'in' || type?.state === 'post' ? type.state : 'pre',
+        status: typeof type?.shortDetail === 'string' ? type.shortDetail : '',
+      });
+    }
   }
   const order = { in: 0, pre: 1, post: 2 };
   return result.sort(
     (a, b) => order[a.state] - order[b.state] || a.start - b.start
   );
 }
-
+export const canDiscover = (game: Fixture) =>
+  game.state !== 'post' && !game.unavailable;
+export const canWatch = (game: Fixture) =>
+  canDiscover(game) && game.state === 'in';
 const words = (s: string) =>
   s
     .normalize('NFKD')
@@ -122,9 +196,15 @@ const generic = new Set([
   'sc',
   'soccer',
 ]);
+const nicknames = new Map(
+  Object.entries(aliases).map(([name, list]) => [words(name), list])
+);
 function terms(team: Team) {
   const out = new Set<string>();
-  for (const alias of team.aliases) {
+  for (const alias of [
+    ...team.aliases,
+    ...(nicknames.get(words(team.name)) ?? []),
+  ]) {
     const phrase = words(alias);
     if (phrase.length >= 3 && !generic.has(phrase)) out.add(phrase);
     for (const token of phrase.split(' '))
@@ -145,6 +225,7 @@ export function rankChannels<T extends Listing>(
   programmes: T[],
   channels: { Id?: string | null; Name?: string | null }[]
 ) {
+  if (!canDiscover(game)) return [];
   const h = terms(game.home),
     a = terms(game.away);
   const common = [...h].filter((word) => a.has(word));
@@ -152,8 +233,33 @@ export function rankChannels<T extends Listing>(
     h.delete(word);
     a.delete(word);
   }
+  const tournament = game.competition && words(game.competition);
+  const series = game.league && words(game.league);
   const both = (text: string) => {
     const line = ' ' + words(text) + ' ';
+    if (game.session && series) {
+      const session = words(game.session);
+      const seriesMatch =
+        line.includes(' ' + series + ' ') ||
+        (series === 'formula 1' && / (f1|formula one) /.test(line)) ||
+        (series === 'indycar series' && line.includes(' indycar '));
+      if (!seriesMatch) return false;
+      if (session === 'race')
+        return (
+          !/ (practice|qualifying|qual|sprint|fp[123]|highlights|replay) /.test(
+            line
+          ) &&
+          (/ (race|gp|grand prix) /.test(line) ||
+            line.includes(' ' + words(game.home.name) + ' '))
+        );
+      if (session === 'qual')
+        return / (qual|qualifying) /.test(line) && !line.includes(' sprint ');
+      return (
+        line.includes(' ' + session + ' ') ||
+        (/^fp[123]$/.test(session) &&
+          line.includes(' practice ' + session[2] + ' '))
+      );
+    }
     return (
       [...h].some((x) => line.includes(' ' + x + ' ')) &&
       [...a].some((x) => line.includes(' ' + x + ' '))
@@ -178,13 +284,24 @@ export function rankChannels<T extends Listing>(
       continue;
     const title = p.Name ?? '',
       subtitle = p.EpisodeTitle ?? '';
-    const rank =
-      both(title) || both(subtitle)
-        ? 1
-        : both(title + ' ' + subtitle)
-          ? 2
-          : both(p.Overview ?? '')
-            ? 3
+    // A race title can say "Grand Prix" while its subtitle identifies practice.
+    const rank = (
+      game.session
+        ? both(title + ' ' + subtitle)
+        : both(title) || both(subtitle)
+    )
+      ? 1
+      : both(title + ' ' + subtitle)
+        ? 2
+        : !game.session && both(p.Overview ?? '')
+          ? 3
+          : tournament &&
+              game.league &&
+              leagues[game.league].startsWith('tennis/') &&
+              (' ' + words(title + ' ' + subtitle) + ' ').includes(
+                ' ' + tournament + ' '
+              )
+            ? 5
             : 0;
     const previous = found.get(p.ChannelId);
     if (
@@ -196,7 +313,7 @@ export function rankChannels<T extends Listing>(
       found.set(p.ChannelId, { id: p.ChannelId, rank, distance, programme: p });
   }
   for (const c of channels)
-    if (c.Id && !found.has(c.Id) && both(c.Name ?? ''))
+    if (c.Id && (found.get(c.Id)?.rank ?? 6) > 4 && both(c.Name ?? ''))
       found.set(c.Id, { id: c.Id, rank: 4, distance: Infinity });
   return [...found.values()].sort(
     (x, y) => x.rank - y.rank || x.distance - y.distance

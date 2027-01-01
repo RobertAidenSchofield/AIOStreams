@@ -1,6 +1,9 @@
 import React from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import type { Fixture } from '@aiostreams/core/src/builtins/m3u/sports';
+import {
+  parseScoreboard,
+  type League,
+} from '@aiostreams/core/src/builtins/m3u/sports';
 import type {
   BaseItemDto,
   BaseItemDtoQueryResult,
@@ -35,8 +38,10 @@ export const localSourceId = (itemId: string): string =>
   `local-iptv-src-${itemId}`;
 
 /** Scopes native on-device IPTV sources to a single signed-in AIOStreams profile. */
-export const profileKeyOf = (base: string, userId: string | undefined): string =>
-  `${base}|${userId ?? ''}`;
+export const profileKeyOf = (
+  base: string,
+  userId: string | undefined
+): string => `${base}|${userId ?? ''}`;
 
 export function hasNativeIptv(): boolean {
   return shellHasNativeIptv();
@@ -186,8 +191,25 @@ export const nativeToggleFavorite = (id: string) =>
 export const nativeSetEpgOverride = (id: string, epgId: string) =>
   shellIptvAsk<{ updated: boolean }>('iptv-epg-override', { id, epgId });
 
-export const nativeScores = (league: string, date: string) =>
-  shellIptvAsk<Fixture[]>('iptv-scores', { league, date }, 20_000);
+export async function nativeSports(
+  league: League,
+  feed: 'scoreboard' | 'summary' | 'standings',
+  value = ''
+): Promise<unknown> {
+  const raw = await shellIptvAsk<string>(
+    'iptv-sports',
+    { league, feed, value },
+    25000
+  );
+  return JSON.parse(raw);
+}
+export async function nativeScores(league: League, date: string) {
+  return parseScoreboard(
+    await nativeSports(league, 'scoreboard', date),
+    league,
+    date
+  );
+}
 
 export function useNativeGuideInfo(profileKey: string, enabled = true) {
   return useQuery({
@@ -267,7 +289,10 @@ export function setNativeMultiviewLayout(
   layout: MultiviewLayout,
   rects?: Record<string, MultiviewTileRect>
 ): void {
-  shellMultiviewSend('multiview-layout', rects ? { layout, rects } : { layout });
+  shellMultiviewSend(
+    'multiview-layout',
+    rects ? { layout, rects } : { layout }
+  );
 }
 
 export function setNativeMultiviewAudio(id: string | null): void {

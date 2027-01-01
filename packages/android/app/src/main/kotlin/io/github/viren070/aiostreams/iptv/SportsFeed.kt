@@ -9,36 +9,39 @@ import org.json.JSONObject
  * live-first sorting (`in -> pre -> post`, then kickoff) and alias extraction.
  */
 internal class SportsFeed(
-    private val fetcher: IptvFetcher = OkHttpIptvFetcher(),
+    private val fetcher: IptvFetcher,
+    readCatalog: () -> String,
 ) {
-    fun fetchScores(league: String, dateYyyymmdd: String): List<IptvScoreFixture> {
-        val path = SPORTS_LEAGUES[league] ?: error("Unsupported league $league")
-        val cleanDate = dateYyyymmdd.filter(Char::isDigit).take(8)
-        val url = buildString {
-            append("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard")
-            if (cleanDate.length == 8) append("?dates=$cleanDate")
+    private val catalog by lazy { JSONObject(readCatalog()) }
+
+    fun fetch(league: String, feed: String, value: String): String {
+        val path = catalog.getString(league)
+        val site = "https://site.api.espn.com/apis/site/v2/sports/$path"
+        val url = when (feed) {
+            "scoreboard" -> {
+                require(value.matches(Regex("[0-9]{8}")))
+                "$site/scoreboard?dates=$value"
+            }
+            "summary" -> {
+                require(value.matches(Regex("[0-9]{1,16}")))
+                "$site/summary?event=$value"
+            }
+            "standings" -> if (path.startsWith("tennis/")) "$site/rankings"
+                else "https://site.web.api.espn.com/apis/v2/sports/$path/standings"
+            else -> error("Unknown sports feed")
         }
         var raw = ""
         fetcher.open(url, emptyMap(), 20_000) { stream, _ ->
             raw = boundedStream(stream, 6L shl 20).bufferedReader(Charsets.UTF_8).readText()
         }
-        return parseScoreboard(league, raw)
+        return raw
     }
 
-    companion object {
-        val SPORTS_LEAGUES = linkedMapOf(
-            "NFL" to "football/nfl",
-            "NBA" to "basketball/nba",
-            "MLB" to "baseball/mlb",
-            "NHL" to "hockey/nhl",
-            "WNBA" to "basketball/wnba",
-            "MLS" to "soccer/usa.1",
-            "Premier League" to "soccer/eng.1",
-            "LaLiga" to "soccer/esp.1",
-            "Champions League" to "soccer/uefa.champions",
-            "College Football" to "football/college-football",
-        )
+    // Compatibility with older web bundles using iptv-scores.
+    fun fetchScores(league: String, dateYyyymmdd: String): List<IptvScoreFixture> =
+        parseScoreboard(league, fetch(league, "scoreboard", dateYyyymmdd))
 
+    companion object {
         private val STATE_ORDER = mapOf("in" to 0, "pre" to 1, "post" to 2)
 
         fun parseScoreboard(league: String, jsonText: String): List<IptvScoreFixture> {

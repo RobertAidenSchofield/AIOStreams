@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseScoreboard, rankChannels } from './sports.js';
+import { parseStandings, parseSummary } from './sports-details.js';
+import {
+  parseScoreboard,
+  rankChannels,
+  canDiscover,
+  canWatch,
+  sportsLeagues,
+} from './sports.js';
 import { readXmltv } from './xmltv.js';
 
 const kickoff = '2026-10-01T20:00:00Z';
@@ -109,4 +116,132 @@ test('XMLTV sub-title carries a fixture through the guide parser without leaking
     rankChannels(game, [{ ...listing, Name: titles[0] }], channels)[0].rank,
     1
   );
+});
+
+test('live actions require a live event and completed or postponed events do not resolve', () => {
+  assert.equal(canWatch(game), true);
+  assert.equal(canWatch({ ...game, state: 'pre' }), false);
+  assert.equal(canDiscover({ ...game, state: 'pre' }), true);
+  assert.deepEqual(
+    rankChannels({ ...game, state: 'post' }, [listing], channels),
+    []
+  );
+  const [postponed] = parseScoreboard({
+    events: [
+      {
+        ...event,
+        status: { type: { state: 'pre', name: 'STATUS_POSTPONED' } },
+      },
+    ],
+  });
+  assert.equal(canDiscover(postponed), false);
+});
+
+test('Onda aliases and the shared competition catalog cover international listings', () => {
+  assert.equal(Object.keys(sportsLeagues).length, 159);
+  assert.equal(new Set(Object.values(sportsLeagues)).size, 159);
+  const club = (name: string) => ({ name, aliases: [name], score: '' });
+  const fixture = {
+    ...game,
+    home: club('Borussia Dortmund'),
+    away: club('Paris Saint-Germain'),
+  };
+  assert.equal(
+    rankChannels(fixture, [{ ...listing, Name: 'PSG vs BVB' }], channels)[0]
+      .rank,
+    1
+  );
+});
+
+test('tennis isolates main-draw singles on the requested day and marks tournament-only coverage', () => {
+  const match = {
+    date: kickoff,
+    id: 'm1',
+    competitors: ['Ada Green', 'Bea Smith'].map((displayName, i) => ({
+      homeAway: i ? 'away' : 'home',
+      athlete: { displayName },
+      linescores: [{ value: 6 }],
+    })),
+  };
+  const groupings = [
+    {
+      grouping: { slug: 'mens-singles' },
+      competitions: [
+        match,
+        { ...match, id: 'm2', date: '2026-09-29T12:00Z' },
+        { ...match, id: 'm3', round: { displayName: 'Qualifying' } },
+      ],
+    },
+  ];
+  const feed = { events: [{ id: 't', name: 'US Open', groupings }] };
+  const games = parseScoreboard(feed, 'ATP Tour', '20261001');
+  assert.equal(games.length, 1);
+  assert.equal(games[0].home.score, '6');
+  assert.equal(parseScoreboard(feed, 'WTA Tour', '20261001').length, 0);
+  assert.equal(
+    rankChannels(
+      games[0],
+      [{ ...listing, Name: 'Tennis US Open' }],
+      channels
+    )[0].rank,
+    5
+  );
+});
+
+test('racing sessions distinguish qualifying and race broadcasts', () => {
+  const races = parseScoreboard(
+    {
+      events: [
+        {
+          ...event,
+          name: 'Monaco Grand Prix',
+          competitions: ['Qual', 'Race'].map((abbreviation) => ({
+            id: abbreviation,
+            type: { abbreviation },
+          })),
+        },
+      ],
+    },
+    'Formula 1',
+    '20261001'
+  );
+  const practice = {
+    ...listing,
+    Name: 'F1 Monaco Grand Prix',
+    EpisodeTitle: 'Qualifying',
+  };
+  assert.equal(rankChannels(races[0], [practice], channels).length, 1);
+  assert.equal(rankChannels(races[1], [practice], channels).length, 0);
+  assert.equal(
+    rankChannels(
+      races[1],
+      [{ ...listing, Name: 'Formula One Monaco GP Race' }],
+      channels
+    ).length,
+    1
+  );
+});
+
+test('standings use supplied positions and summary keeps scoreless statistics', () => {
+  const entries = ['B', 'A'].map((displayName, i) => ({
+    team: { displayName },
+    stats: [
+      { name: 'playoffSeed', displayValue: String(2 - i) },
+      { name: 'points', displayValue: '-1' },
+    ],
+  }));
+  const rows = parseStandings({
+    children: [{ name: 'East', standings: { entries } }],
+  });
+  assert.deepEqual(
+    rows.map((r) => r.name),
+    ['A', 'B']
+  );
+  assert.equal(rows[0].record, '');
+  const summary = parseSummary({
+    boxscore: {
+      teams: [{ statistics: [{ label: 'Shots', displayValue: '0' }] }],
+    },
+  });
+  assert.equal(summary.teams[0].stats[0].value, '0');
 });

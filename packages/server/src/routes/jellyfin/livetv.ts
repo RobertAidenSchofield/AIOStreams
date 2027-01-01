@@ -1,4 +1,4 @@
-import { scores } from './scores.js';
+import { scores, sportsDetails } from './scores.js';
 import { Router, type Request } from 'express';
 import {
   buildChannelItem,
@@ -121,6 +121,27 @@ router.get(
       IsEnabled: live,
       EnabledUsers: live ? [ctx.userId] : [],
     });
+  })
+);
+
+router.get(
+  '/LiveTv/SportsDetails',
+  jf(async (req, res) => {
+    try {
+      const details = sportsDetails(
+        qs(req, 'league') ?? '',
+        qs(req, 'event') ?? undefined
+      );
+      if (!details) {
+        res.status(400).json({ Message: 'Invalid league or event' });
+        return;
+      }
+      res.json(await details);
+    } catch {
+      res
+        .status(502)
+        .json({ Message: 'Sports details temporarily unavailable' });
+    }
   })
 );
 

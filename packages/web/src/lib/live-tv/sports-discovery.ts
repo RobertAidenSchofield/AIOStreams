@@ -1,5 +1,6 @@
 import {
   rankChannels,
+  canDiscover,
   type Fixture,
   type League,
 } from '@aiostreams/core/src/builtins/m3u/sports';
@@ -30,90 +31,103 @@ export interface BroadcastScanPage {
   next: number | undefined;
 }
 
+interface ScanOptions {
+  offset: number;
+  limit?: number;
+  hasServerChannels: boolean;
+  signal?: AbortSignal;
+}
 export interface SportsDiscovery {
   loadScoreboard(
     league: League,
     date: string,
     signal?: AbortSignal
   ): Promise<Fixture[]>;
-  scanBroadcastPage(params: {
-    game: Fixture;
-    offset: number;
-    limit?: number;
-    hasServerChannels: boolean;
-    signal?: AbortSignal;
-  }): Promise<BroadcastScanPage>;
+  scanBroadcastPage(
+    params: ScanOptions & { game: Fixture }
+  ): Promise<BroadcastScanPage>;
+  scanGames(
+    params: ScanOptions & { games: Fixture[] }
+  ): Promise<
+    Omit<BroadcastScanPage, 'matches'> & {
+      byGame: Record<string, BroadcastMatch[]>;
+    }
+  >;
 }
 
-const MATCH_WINDOW_MS = 90 * 60_000;
+export const fixtureKey = (game: Fixture) =>
+  JSON.stringify([game.league, game.id]);
 
-/**
- * Deep Sports Discovery module: fetches scoreboards with server-to-device fallback
- * and runs one unified `rankChannels` pass over the Live TV Catalog (covering both
- * server and Native IPTV channels, including EPG-less channels).
- */
 export function createSportsDiscovery(deps: {
   catalog: LiveTvCatalog;
   scoreboard: ScoreboardAdapter;
 }): SportsDiscovery {
   const { catalog, scoreboard } = deps;
-
+  // Share one catalog pass across all visible games, even when multiple leagues are followed.
+  const scanGames: SportsDiscovery['scanGames'] = async ({
+    games,
+    offset,
+    limit = 100,
+    hasServerChannels,
+    signal,
+  }) => {
+    const active = games.filter(canDiscover);
+    const byGame: Record<string, BroadcastMatch[]> = {};
+    if (!active.length)
+      return { byGame, checked: 0, total: 0, next: undefined };
+    const page = await catalog.loadChannelPage({
+      group: CATALOG_ALL,
+      offset,
+      limit,
+      hasServerChannels,
+      signal,
+    });
+    const channels = (page.Items ?? []).filter((c) => !!c.Id);
+    const byId = new Map(channels.map((c) => [c.Id!, c]));
+    const ids = [...byId.keys()];
+    // Limit each guide request to nearby kickoffs to avoid truncating a full day of listings.
+    const sorted = active.sort((a, b) => a.start - b.start);
+    while (sorted.length) {
+      signal?.throwIfAborted();
+      const from = sorted[0].start;
+      const end = sorted.findIndex((g) => g.start > from + 4 * 3600000);
+      const group = sorted.splice(0, end < 0 ? sorted.length : end);
+      const to = group[group.length - 1].start + 90 * 60000;
+      const schedules = ids.length
+        ? await catalog.loadSchedules(ids, from, to)
+        : { Items: [] };
+      signal?.throwIfAborted();
+      for (const game of group) {
+        byGame[fixtureKey(game)] = rankChannels(
+          game,
+          schedules.Items ?? [],
+          channels
+        ).map((row) => ({ ...row, channel: byId.get(row.id)! }));
+      }
+    }
+    const checked = offset + (page.Items?.length ?? 0);
+    const total = page.TotalRecordCount ?? checked;
+    return {
+      byGame,
+      checked,
+      total,
+      next: checked > offset && checked < total ? checked : undefined,
+    };
+  };
   return {
+    scanGames,
+    async scanBroadcastPage({ game, ...params }) {
+      const { byGame, ...page } = await scanGames({ ...params, games: [game] });
+      return { ...page, matches: byGame[fixtureKey(game)] ?? [] };
+    },
     async loadScoreboard(league, date, signal) {
       try {
         return await scoreboard.fetchPrimary(league, date, signal);
       } catch (err) {
-        if (scoreboard.fetchFallback) {
+        if (!signal?.aborted && scoreboard.fetchFallback)
           return scoreboard.fetchFallback(league, date);
-        }
         throw err;
       }
-    },
-
-    async scanBroadcastPage({
-      game,
-      offset,
-      limit = 100,
-      hasServerChannels,
-      signal,
-    }) {
-      const page = await catalog.loadChannelPage({
-        group: CATALOG_ALL,
-        offset,
-        limit,
-        hasServerChannels,
-        signal,
-      });
-      const channels = (page.Items ?? []).filter((c) => !!c.Id);
-      const ids = channels.map((c) => c.Id!);
-      const schedules = ids.length
-        ? await catalog.loadSchedules(
-            ids,
-            game.start,
-            game.start + MATCH_WINDOW_MS
-          )
-        : { Items: [] };
-      const byId = new Map<string, BaseItemDto>();
-      for (const ch of channels) byId.set(ch.Id!, ch);
-      const matches: BroadcastMatch[] = rankChannels(
-        game,
-        schedules.Items ?? [],
-        channels
-      )
-        .map((row) => ({
-          ...row,
-          channel: byId.get(row.id)!,
-        }))
-        .filter((row) => !!row.channel);
-
-      const checked = offset + (page.Items?.length ?? 0);
-      const total = page.TotalRecordCount ?? checked;
-      return {
-        matches,
-        checked,
-        total,
-        next: channels.length && checked < total ? checked : undefined,
-      };
     },
   };
 }

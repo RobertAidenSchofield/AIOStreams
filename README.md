@@ -1,39 +1,64 @@
-# AIOStreams with Onda Engine for Android TV
+# AIOStreams Onda
 
-Robert Schofield’s fork of [Viren070/AIOStreams](https://github.com/Viren070/AIOStreams) adds **Onda Engine** to the Android TV player. It keeps the AIOStreams interface, catalogs, search and remote controls. The integration lives on [`onda-android-tv`](https://github.com/RobertAidenSchofield/AIOStreams/tree/onda-android-tv).
+**Find a game in your TV guide and watch up to four channels at once.**
 
-## Download and install
+AIOStreams Onda is Robert Schofield’s independent fork of [AIOStreams](https://github.com/Viren070/AIOStreams) for people who watch live TV and sports alongside movies and series. It keeps AIOStreams’ addon aggregation, catalogs, search and filtering. This fork adds on-device IPTV for Android TV, sports discovery across your own channels, Multiview and optional native playback through Onda Engine.
 
-**[Download both APKs in one ZIP](https://github.com/RobertAidenSchofield/Onda-Player/actions/runs/52215340455/artifacts/18017554939)** · Version 0.23.0 · Android 9 or newer
+[Android releases](https://github.com/RobertAidenSchofield/AIOStreams/releases) · [Build with Onda](packages/android/ONDA.md) · [Fork branch](https://github.com/RobertAidenSchofield/AIOStreams/tree/onda-android-tv)
 
-> This private test build requires GitHub access to Onda-Player. The ZIP expires January 2, 2027 at 03:42 UTC.
+## What sets this fork apart
 
-Extract the ZIP and sideload **one** APK. Choose by the Android operating system on the device. Some TVs with 64-bit processors run 32-bit Android.
+Imagine two games overlap. Open **Live TV → Match scores** and choose **Following**. The app checks your TV guide for both matchups while you browse. Expand a live game to see likely broadcasts, add a channel from each game to **Multiview**, then switch audio without leaving the grid.
 
-| Android TV system | APK | Size |
-| --- | --- | ---: |
-| 32-bit ARM with NEON | `AIOStreams-Onda-armeabi-v7a.apk` | 92.4 MiB |
-| 64-bit ARM | `AIOStreams-Onda-arm64-v8a.apk` | 96.1 MiB |
+| What you want to do | What this fork adds |
+| --- | --- |
+| Find a broadcast by team | **Sports discovery** checks programme titles, subtitles, descriptions and channel names. Team aliases help match listings such as “PSG vs BVB”. |
+| Keep up with a season | **Following** brings selected teams and competitions into one schedule. Standings, scores, venue details, team statistics and scoring plays appear where available. |
+| Combine different providers | **Live TV** brings server channels and Android device playlists into one guide. The Android app supports M3U, M3U8, Xtream Codes, XMLTV and provider-supported catch-up. |
+| Fix a missing listing | **Guide matching** supports XMLTV ID corrections and playlist previews. Android stores native sources encrypted on the device, separately for each signed-in profile. |
+| Watch simultaneous events | **Multiview** offers grid and focus layouts, audio selection and fullscreen playback. Android supports up to four channels, or two on 32-bit and low-memory devices. Browser playback depends on stream compatibility. |
+| Recover from an interrupted stream | **Onda Engine** adds live buffering controls, standby reconnection and playback diagnostics. Automatic mode tries Onda, ExoPlayer and then mpv on supported builds. |
 
-With ADB connected, run `adb shell getprop ro.product.cpu.abi` to check which filename matches your device. The app appears as **AIOStreams Onda** and installs alongside the official app.
+## Get started
 
-## What this fork adds
+1. **Install the Android app.** Look for an Onda build in [this fork’s releases](https://github.com/RobertAidenSchofield/AIOStreams/releases). Choose `arm64-v8a` for 64-bit Android or `armeabi-v7a` for 32-bit Android. Onda builds require Android 9 or later. If a build is unavailable, see the [build guide](packages/android/ONDA.md).
+2. **Add your channels.** On Android, open **Live TV → IPTV sources** and add a playlist or Xtream Codes account. On the web, configure the M3U addon on your AIOStreams server. Add an XMLTV guide for better broadcast matches.
+3. **Choose what to follow.** In **Live TV → Match scores**, select a competition. Follow the league or expand a fixture to follow a team. Follows stay on this device or browser under your profile.
+4. **Start watching.** Upcoming games show possible broadcasts. Once the feed marks a game live, choose **Watch live** or **+ Multiview**. Select at least two channels to launch Multiview. Finished games keep their scores and details.
+5. **Choose an engine on Android.** In **Settings → Player → Engine**, leave Automatic enabled or select an available player. Onda-enabled release builds use this fork’s update channel.
 
-- **Playback selection.** In **Settings → Player → Engine**, choose Onda Engine, ExoPlayer or mpv. Automatic tries Onda first. If a format is unsupported or the decoder is busy, it can retry with ExoPlayer and then mpv.
-- **Live stream recovery.** Onda handles reconnects and can switch to a standby connection when a live stream drops.
-- **Playback statistics.** Check which engine is active, whether Onda has switched to Media3, which decoders are in use, and how many frames were dropped or reconnects occurred.
+## How sports discovery works
 
-Adding an external subtitle file switches the current video to ExoPlayer. The next video uses your saved engine preference.
+The [competition catalog](packages/core/src/builtins/m3u/sports-data/leagues.json) includes 159 competitions across 13 sports categories. Examples include the NFL, NBA, Premier League, Bundesliga, ATP and WTA tours, Formula 1 and UFC. Tennis distinguishes singles draws and labels broad tournament coverage. Motorsport separates practice, qualifying and race sessions.
 
-Both debug APKs include the native Onda engine and FFmpeg 9.0.3. Signatures and CPU architectures were verified. Playback testing on physical TVs is still pending.
+The fork uses ESPN for fixtures, standings and game details. The web app uses the fork’s server endpoints. Android can request the feeds directly when those endpoints are unavailable. Broadcast matching runs against your Live TV catalog while the scores screen is open. Your playlist and channel credentials are never sent to ESPN.
 
-[Build instructions and limitations](https://github.com/RobertAidenSchofield/AIOStreams/blob/onda-android-tv/packages/android/ONDA.md) · Building with Onda requires a separate Onda-Player checkout.
+**Coverage varies.** A suggested channel may carry a different broadcast. Provider naming, guide accuracy, regional restrictions and simultaneous stream limits all affect viewing. This project supplies no subscriptions, channels or broadcast rights. Use sources you are authorized to access.
 
----
+## For developers
 
-## Upstream AIOStreams
+The fork adapts the competition catalog and team aliases from [Onda Player](https://github.com/RobertAidenSchofield/Onda-Player). Its [sports parser](packages/core/src/builtins/m3u/sports.ts) and [broadcast discovery](packages/web/src/lib/live-tv/sports-discovery.ts) run in the AIOStreams stack. The Android build links the separate Onda playback engine when `ONDA_ROOT` is configured. Sports discovery also works without that engine.
 
-The original project documentation follows. The links below download the official AIOStreams builds without Onda.
+To build with Onda, prepare the toolchains and private checkout described in the [Android integration guide](packages/android/ONDA.md), then run from the repository root.
+
+```sh
+export ONDA_ROOT=/absolute/path/to/Onda-Player
+./scripts/build-android-onda.sh debug
+```
+
+To check the sports logic, Live TV catalog and Multiview after installing workspace dependencies, run the following.
+
+```sh
+node --import tsx --test packages/core/src/builtins/m3u/sports.test.ts packages/web/test/*.test.ts
+pnpm -F @aiostreams/web typecheck
+```
+
+## Credits and upstream documentation
+
+Built on [Viren070/AIOStreams](https://github.com/Viren070/AIOStreams) and the work of its contributors. See the [AGPL-3.0 license](LICENSE). The original guide below covers the upstream project. Its download links point to official AIOStreams builds.
+
+<details>
+<summary>Read the original AIOStreams guide</summary>
 
 <p align="center">
   <picture>
@@ -353,3 +378,5 @@ AIOStreams builds on the work of many others, especially the developers of the a
 - The formatter, inspired by and adapted from [diced/zipline](https://github.com/diced/zipline).
 - The Stream Expression Language, powered by [silentmatt/expr-eval](https://github.com/silentmatt/expr-eval), via the patched
   [jorenbroekema/expr-eval](https://github.com/jorenbroekema/expr-eval) fork.
+
+</details>

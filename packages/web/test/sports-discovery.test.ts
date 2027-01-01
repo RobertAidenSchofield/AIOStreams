@@ -44,7 +44,13 @@ function makeCatalog() {
 
   const native: NativeLiveTvAdapter = {
     async guideInfo() {
-      return { startMs: 0, endMs: 0, hasGuide: true, totalChannels: 2, sourceCount: 1 };
+      return {
+        startMs: 0,
+        endMs: 0,
+        hasGuide: true,
+        totalChannels: 2,
+        sourceCount: 1,
+      };
     },
     async groups() {
       return [];
@@ -136,7 +142,11 @@ test('loadScoreboard falls back cleanly when server scoreboard fails', async () 
 test('scanBroadcastPage runs single rankChannels across native EPG and EPG-less channels', async () => {
   const discovery = createSportsDiscovery({
     catalog: makeCatalog(),
-    scoreboard: { async fetchPrimary() { return [sampleGame]; } },
+    scoreboard: {
+      async fetchPrimary() {
+        return [sampleGame];
+      },
+    },
   });
 
   const page = await discovery.scanBroadcastPage({
@@ -156,4 +166,64 @@ test('scanBroadcastPage runs single rankChannels across native EPG and EPG-less 
       ['local-iptv:ch:2', 4],
     ]
   );
+});
+
+test('background discovery shares one page and guide across nearby games and skips finals', async () => {
+  const catalog = makeCatalog();
+  let calls = 0;
+  const schedules = catalog.loadSchedules;
+  catalog.loadSchedules = (...args) => {
+    calls++;
+    return schedules(...args);
+  };
+  const discovery = createSportsDiscovery({
+    catalog,
+    scoreboard: { fetchPrimary: async () => [] },
+  });
+  const page = await discovery.scanGames({
+    games: [
+      sampleGame,
+      { ...sampleGame, id: 'g2', start: START + 60000 },
+      { ...sampleGame, id: 'g3', state: 'post' },
+    ],
+    offset: 0,
+    limit: 2,
+    hasServerChannels: true,
+  });
+  assert.equal(calls, 1);
+  assert.equal(page.next, 2);
+  assert.equal(Object.keys(page.byGame).length, 2);
+  assert.deepEqual(
+    Object.values(page.byGame).map((matches) => matches.length),
+    [2, 2]
+  );
+  const empty = await discovery.scanGames({
+    games: [{ ...sampleGame, state: 'post' }],
+    offset: 0,
+    hasServerChannels: true,
+  });
+  assert.equal(empty.checked, 0);
+  assert.equal(calls, 1);
+});
+
+test('cancelled score requests do not trigger Android fallback', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let fallback = false;
+  const discovery = createSportsDiscovery({
+    catalog: makeCatalog(),
+    scoreboard: {
+      fetchPrimary: async () => {
+        throw new Error('cancelled');
+      },
+      fetchFallback: async () => {
+        fallback = true;
+        return [];
+      },
+    },
+  });
+  await assert.rejects(
+    discovery.loadScoreboard('NFL', '20261230', controller.signal)
+  );
+  assert.equal(fallback, false);
 });
