@@ -282,3 +282,21 @@ test('findChannelByNumber prefers native and falls back to server', async () => 
   });
   assert.equal(favPage.TotalRecordCount, 2);
 });
+
+test('a failed guide source does not discard listings from another source', async () => {
+  const { native, server } = makeAdapters();
+  server.getPrograms = async () => {
+    throw new Error('guide unavailable');
+  };
+  const catalog = createLiveTvCatalog({ native, server });
+  const result = await catalog.loadSchedules(
+    ['local-iptv:ch:1', 'srv-1'],
+    1000,
+    5000
+  );
+  assert.equal(result.Items?.length, 1);
+  await assert.rejects(
+    catalog.loadSchedules(['srv-1'], 1000, 5000),
+    /guide unavailable/
+  );
+});

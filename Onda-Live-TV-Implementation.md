@@ -10,12 +10,14 @@ This revision adds **Guide ID overrides** to the M3U preset. Use it when the cha
 
 ## Find a match and its broadcast
 
-Open **Live TV → Match scores**, choose a league, then select Yesterday, Today or Tomorrow. Open **Find channels** on a game to scan the saved lineup. The source is ESPN, following the approach in Onda Player. The first release covers NFL, NBA, MLB, NHL, WNBA, MLS, Premier League, LaLiga, Champions League and college football. It does not include standings or league subscriptions.
+Open **Live TV → Match scores**. **All Sports** starts with 23 competitions across every sport in the catalog and adds the leagues of teams and competitions you follow. Live games appear first, then **My Teams**, then the remaining games by league. Each game appears once. Choose **Following** to see only your teams and leagues. Use **Leagues** to browse all 159 competitions, follow one or open its standings.
 
-- The authenticated `GET /LiveTv/Scores` route accepts a league from a fixed list and a nearby calendar date. It requests a scoreboard from ESPN and shares results for 30 seconds. The active scores view refreshes today's board and in-progress matches every 30 seconds. Provider availability and schedule coverage can vary.
+Choose **Yesterday**, **Today** or **Upcoming**. Upcoming opens tomorrow and lets you select any of the next seven days. Use **Live** to narrow today's scores to games in progress. Search matches by team, abbreviation, competition, venue, broadcaster or channel. **On my channels** shows games with a match in the saved lineup. The results can grow as the guide scan progresses.
+
+- The authenticated `GET /LiveTv/Scores` route requests one competition and calendar date from ESPN and shares results for 30 seconds. The active board refreshes live games every 30 seconds. Leagues with no games refresh less often. Coverage varies by competition.
 - Only the league and date go to the score provider. The web app reads the signed-in viewer's channel list and associated guide from the fork, scanning 100 channels per page. Use **Pause search** to stop after the current request. **Search again** helps when a new XMLTV guide was still loading.
 - Both teams must match whole words or aliases. Shared terms are removed. A listing must end after kickoff and start between three hours before and 90 minutes after kickoff. Title and subtitle matches rank above descriptions and channel names. The closest start wins ties. The XMLTV reader includes nonduplicate sub-titles in programme titles because providers often put team names there.
-- **Watch live** tunes the current broadcast on the selected channel. For a future game, use the guide to set a reminder. An EPG match is a suggestion. Regional feeds, postponed games, abbreviations and outdated guide files can produce incorrect or missing results. Check the displayed programme before tuning.
+- **Watch live** on a card opens the top channel when the programme title or subtitle matches. Open the card to compare other channels, add a live broadcast to Multiview, follow teams or read game details. For a future game, use the guide to set a reminder. An EPG match is a suggestion. Regional feeds, postponed games, abbreviations and outdated guide files can produce incorrect or missing results. Check the displayed programme before tuning.
 
 ## Watch multiple channels
 

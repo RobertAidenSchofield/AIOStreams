@@ -39,7 +39,8 @@ export function scores(league: string, date: string) {
     +date.slice(4, 6) - 1,
     +date.slice(6)
   );
-  if (Math.abs(day - Date.now()) > 4 * 86400000) return;
+  const now = Date.now();
+  if (day < now - 4 * 86400000 || day > now + 8 * 86400000) return;
   const path = sportsLeagues[league as League];
   return cached(site + path + '/scoreboard?dates=' + date, (data) =>
     parseScoreboard(data, league as League, date)

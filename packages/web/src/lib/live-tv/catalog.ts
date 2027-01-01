@@ -325,15 +325,18 @@ export function createLiveTvCatalog(deps: {
       if (!channelIds.length) return { Items: [], TotalRecordCount: 0 };
       const localIds = channelIds.filter(isNativeItemId);
       const serverIds = channelIds.filter((id) => !isNativeItemId(id));
-      const [localRes, serverRes] = await Promise.all([
-        localIds.length && native
-          ? native.programs(localIds, fromMs, toMs)
-          : Promise.resolve<BaseItemDtoQueryResult>({ Items: [] }),
-        serverIds.length
-          ? server.getPrograms(serverIds, fromMs, toMs)
-          : Promise.resolve<BaseItemDtoQueryResult>({ Items: [] }),
-      ]);
-      const items = [...(localRes.Items ?? []), ...(serverRes.Items ?? [])];
+      const requests: Promise<BaseItemDtoQueryResult>[] = [];
+      if (localIds.length && native)
+        requests.push(native.programs(localIds, fromMs, toMs));
+      if (serverIds.length)
+        requests.push(server.getPrograms(serverIds, fromMs, toMs));
+      const results = await Promise.allSettled(requests);
+      const items = results.flatMap((result) =>
+        result.status === 'fulfilled' ? (result.value.Items ?? []) : []
+      );
+      // Keep usable listings in mixed batches. Let callers retry a failed empty window.
+      const failure = results.find((result) => result.status === 'rejected');
+      if (!items.length && failure) throw failure.reason;
       return { Items: items, TotalRecordCount: items.length };
     },
 

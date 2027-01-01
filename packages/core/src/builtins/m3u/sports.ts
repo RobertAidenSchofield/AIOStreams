@@ -3,7 +3,13 @@ import leagues from './sports-data/leagues.json' with { type: 'json' };
 import aliases from './sports-data/aliases.json' with { type: 'json' };
 export const sportsLeagues = leagues;
 export type League = keyof typeof leagues;
-export type Team = { name: string; aliases: string[]; score: string };
+export type Team = {
+  color?: string;
+  logo?: string;
+  name: string;
+  aliases: string[];
+  score: string;
+};
 export type Fixture = {
   id: string;
   eventId?: string;
@@ -13,6 +19,7 @@ export type Fixture = {
   status: string;
   home: Team;
   away: Team;
+  broadcasters?: string[];
   competition?: string;
   venue?: string;
   session?: string;
@@ -27,9 +34,12 @@ type Side = {
     shortDisplayName?: string;
     name?: string;
     abbreviation?: string;
+    color?: string;
+    logo?: string;
+    logos?: { href?: string }[];
   };
   athlete?: { displayName?: string; shortName?: string };
-  score?: string | number;
+  score?: string | number | { displayValue?: string; value?: number };
   linescores?: { value: number }[];
 };
 type Competition = {
@@ -37,6 +47,7 @@ type Competition = {
   date?: string;
   status?: { type?: { name?: string; state?: string; shortDetail?: string } };
   competitors?: Side[];
+  broadcasts?: { names?: string[] }[];
   type?: { abbreviation?: string };
   round?: { displayName?: string };
   venue?: { fullName?: string };
@@ -58,8 +69,18 @@ function team(side?: Side): Team | undefined {
     side.id?.startsWith('-')
   )
     return;
+  const logo = [info?.logo, info?.logos?.[0]?.href].find(
+    (url) => typeof url === 'string' && /^https:\/\//i.test(url)
+  );
+  const score =
+    typeof side.score === 'object'
+      ? (side.score?.displayValue ?? side.score?.value)
+      : side.score;
   return {
     name,
+    logo,
+    color:
+      info?.color && /^[0-9a-f]{6}$/i.test(info.color) ? info.color : undefined,
     aliases: [
       name,
       info?.shortDisplayName,
@@ -68,8 +89,8 @@ function team(side?: Side): Team | undefined {
       side.athlete?.shortName,
     ].filter((s): s is string => typeof s === 'string' && !!s.trim()),
     score:
-      typeof side.score === 'number' || typeof side.score === 'string'
-        ? String(side.score)
+      typeof score === 'number' || typeof score === 'string'
+        ? String(score)
         : (side.linescores?.map((s) => s.value).join(' ') ?? ''),
   };
 }
@@ -148,6 +169,13 @@ export function parseScoreboard(
         session,
         competition: tennis || combat ? event.name : undefined,
         venue: c.venue?.fullName,
+        broadcasters: [
+          ...new Set(
+            (c.broadcasts ?? [])
+              .flatMap((b) => b.names ?? [])
+              .filter((name) => typeof name === 'string')
+          ),
+        ],
         unavailable: /CANCEL|POSTPON|SUSPEND|ABANDON/.test(type?.name ?? ''),
         state:
           type?.state === 'in' || type?.state === 'post' ? type.state : 'pre',

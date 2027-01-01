@@ -259,3 +259,64 @@ test('shared guide matching preserves each kickoff window and programme selectio
   assert.deepEqual(rank(later), rankChannels(later, [replay], channels));
   assert.equal(rank(later)[0].programme, replay);
 });
+
+test('scoreboard retains team artwork and structured scores', () => {
+  const [game] = parseScoreboard({
+    events: [
+      {
+        ...event,
+        competitions: [
+          {
+            competitors: [
+              {
+                homeAway: 'home',
+                team: {
+                  displayName: 'Jets',
+                  logo: 'https://a.espncdn.com/jets.png',
+                },
+                score: { displayValue: '17' },
+              },
+              {
+                homeAway: 'away',
+                team: {
+                  displayName: 'Giants',
+                  logos: [{ href: 'https://a.espncdn.com/giants.png' }],
+                },
+                score: { value: 0 },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(game.home.logo, 'https://a.espncdn.com/jets.png');
+  assert.equal(game.away.logo, 'https://a.espncdn.com/giants.png');
+  assert.equal(game.home.score, '17');
+  assert.equal(game.away.score, '0');
+});
+
+test('scoreboard includes broadcast labels and only valid team colors', () => {
+  const [match] = parseScoreboard({
+    events: [
+      {
+        ...event,
+        competitions: [
+          {
+            broadcasts: [{ names: ['ESPN', 'ESPN'] }, { names: ['ABC'] }],
+            competitors: event.competitions[0].competitors.map((side) => ({
+              ...side,
+              team: {
+                ...side.team,
+                color: side.homeAway === 'home' ? '123abc' : 'not-a-color',
+              },
+            })),
+          },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(match.broadcasters, ['ESPN', 'ABC']);
+  assert.equal(match.home.color, '123abc');
+  assert.equal(match.away.color, undefined);
+});

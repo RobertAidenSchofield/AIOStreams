@@ -75,6 +75,10 @@ msgstr ""
 msgid "{count, plural, one {Trailer} other {Trailers}}"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "{count} channels"
+msgstr ""
+
 #: src/lib/streams/index.ts
 msgid "{down} ({downloaded} in all)"
 msgstr ""
@@ -377,7 +381,7 @@ msgstr ""
 msgid "{who} started {title}"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "+ Multiview"
 msgstr ""
 
@@ -409,8 +413,16 @@ msgstr ""
 msgid "−{time}"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "★ My Teams"
+msgstr ""
+
 #: src/lib/input/actions.ts
 msgid "0 to 9"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "1 channel"
 msgstr ""
 
 #: src/lib/input/actions.ts
@@ -730,6 +742,10 @@ msgstr ""
 
 #: src/features/playlists/playlists.tsx
 msgid "All playlists"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "All Sports"
 msgstr ""
 
 #: src/lib/downloads/index.ts
@@ -1212,7 +1228,7 @@ msgstr ""
 msgid "Channel down"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Channel name only"
 msgstr ""
 
@@ -1249,7 +1265,7 @@ msgstr ""
 msgid "Check now"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Checked {checked} of {total} channels"
 msgstr ""
 
@@ -1427,7 +1443,7 @@ msgstr ""
 msgid "Continue"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Continue search"
 msgstr ""
 
@@ -2232,10 +2248,6 @@ msgstr ""
 msgid "Filter versions"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
-msgid "Find channels"
-msgstr ""
-
 #: src/app/settings/playback.tsx
 msgid "Find versions when a title opens"
 msgstr ""
@@ -2270,6 +2282,10 @@ msgstr ""
 msgid "Fit"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Fixtures"
+msgstr ""
+
 #: src/app/settings/interface.tsx
 msgid "Floating"
 msgstr ""
@@ -2288,6 +2304,18 @@ msgstr ""
 
 #: src/app/settings/downloads.tsx
 msgid "Folder"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Follow"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Follow a league or team to see its games here."
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Following"
 msgstr ""
 
 #: src/app/settings/browsing.tsx
@@ -2334,10 +2362,6 @@ msgstr ""
 msgid "Forward"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
-msgid "Found {count} matching channels"
-msgstr ""
-
 #: src/lib/hosts/shell/player.ts
 msgid "Frame timings"
 msgstr ""
@@ -2366,6 +2390,10 @@ msgstr ""
 #: src/features/player/options.tsx
 #: src/lib/input/actions.ts
 msgid "Full screen"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Game details"
 msgstr ""
 
 #: src/lib/input/actions.ts
@@ -2446,7 +2474,7 @@ msgstr ""
 msgid "Guide"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Guide unavailable. Retry"
 msgstr ""
 
@@ -2513,10 +2541,6 @@ msgstr ""
 
 #: src/features/player/next-episode.tsx
 msgid "Hide"
-msgstr ""
-
-#: src/app/live-tv/_components/sports-hub.tsx
-msgid "Hide channels"
 msgstr ""
 
 #: src/app/history/page.tsx
@@ -2783,6 +2807,10 @@ msgstr ""
 msgid "Keep on disk"
 msgstr ""
 
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Keep saved guide"
+msgstr ""
+
 #: src/features/party/in-party.tsx
 msgid "Keeping in step"
 msgstr ""
@@ -2863,8 +2891,12 @@ msgstr ""
 msgid "Launch Multiview"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "League"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Leagues"
 msgstr ""
 
 #: src/app.tsx
@@ -2873,6 +2905,10 @@ msgstr ""
 
 #: src/app.tsx
 msgid "Leave {from} to open this on {target}?"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Leave blank to keep saved guide"
 msgstr ""
 
 #: src/app/live-tv/_components/native-sources.tsx
@@ -2967,8 +3003,13 @@ msgstr ""
 msgid "Lists versions this device downloads from usenet itself, from the servers your setup names. Its connections count toward each server's limit."
 msgstr ""
 
+#: src/app/live-tv/_components/sports-scores.tsx
 #: src/features/player/live.tsx
 msgid "Live"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Live now"
 msgstr ""
 
 #: src/app/live-tv/_components/sports-hub.tsx
@@ -3002,8 +3043,16 @@ msgstr ""
 msgid "Loading channels…"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Loading details…"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Loading scores…"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Loading standings…"
 msgstr ""
 
 #: src/app/live-tv/_components/multiview.tsx
@@ -3438,8 +3487,16 @@ msgstr ""
 msgid "No favourite channels yet."
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
-msgid "No games for this league on this date."
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "No game details available"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "No games match these filters."
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "No games on this date."
 msgstr ""
 
 #: src/app/settings/cache.tsx
@@ -3451,12 +3508,12 @@ msgstr ""
 msgid "No line matches."
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
-msgid "No listing names both teams near kickoff. Try the channel list."
-msgstr ""
-
 #: src/app/live-tv/_components/native-sources.tsx
 msgid "No local IPTV sources configured yet. Add an M3U playlist or Xtream Codes login above to stream natively with Onda Engine."
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "No matching broadcasts found."
 msgstr ""
 
 #: src/app/live-tv/_components/multiview.tsx
@@ -3750,6 +3807,10 @@ msgstr ""
 
 #: src/app/settings/browsing.tsx
 msgid "On home while the hero rotates, in search and in grids. Under a mouse a card pops out; with a keyboard or remote it opens out to its details."
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "On my channels"
 msgstr ""
 
 #: src/lib/discord.ts
@@ -4089,7 +4150,7 @@ msgstr ""
 msgid "Pause all"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Pause search"
 msgstr ""
 
@@ -4362,6 +4423,10 @@ msgstr ""
 msgid "Playback failed: {failure}"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Playback opens when the game goes live."
+msgstr ""
+
 #: src/app/history/page.tsx
 msgid "Played here"
 msgstr ""
@@ -4454,7 +4519,7 @@ msgstr ""
 msgid "Position"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Possible match from description"
 msgstr ""
 
@@ -4761,7 +4826,7 @@ msgstr ""
 
 #: src/app/live-tv/_components/multiview.tsx
 #: src/app/live-tv/_components/native-sources.tsx
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 #: src/app/search/page.tsx
 #: src/app/servers/page.tsx
 #: src/app/settings/_components/common.tsx
@@ -5070,7 +5135,7 @@ msgstr ""
 msgid "Scan the code with your phone, or open this address in a browser."
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Scores unavailable. Retry"
 msgstr ""
 
@@ -5097,7 +5162,7 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 #: src/features/versions/version-list.tsx
 msgid "Search again"
 msgstr ""
@@ -5112,6 +5177,10 @@ msgstr ""
 
 #: src/app/live-tv/_components/multiview.tsx
 msgid "Search channels…"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Search matches"
 msgstr ""
 
 #: src/features/community/browser.tsx
@@ -5134,8 +5203,8 @@ msgstr ""
 msgid "Searching"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
-msgid "Searching the local guide…"
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Searching for channels…"
 msgstr ""
 
 #: src/features/player/pause-screen.tsx
@@ -5572,6 +5641,10 @@ msgstr ""
 msgid "Solid"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Some leagues unavailable. Retry"
+msgstr ""
+
 #: src/lib/party/actions.ts
 #: src/lib/party/party.ts
 msgid "Someone"
@@ -5634,6 +5707,14 @@ msgstr ""
 
 #: src/app/settings/apps.tsx
 msgid "Stable"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Standings"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Standings unavailable for this competition"
 msgstr ""
 
 #: src/features/party/not-in-party.tsx
@@ -5952,6 +6033,10 @@ msgstr ""
 #. An episode whose title is still to be announced
 #: src/lib/format.ts
 msgid "TBA"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Teams, leagues or channels"
 msgstr ""
 
 #: src/app/settings/_components/version-settings.tsx
@@ -6525,12 +6610,12 @@ msgid "Titles, synopses and version names stay in the language the server sends.
 msgstr ""
 
 #: src/app/calendar/page.tsx
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 #: src/app/live-tv/page.tsx
 msgid "Today"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 #: src/app/live-tv/page.tsx
 msgid "Tomorrow"
 msgstr ""
@@ -6557,6 +6642,10 @@ msgstr ""
 
 #: src/lib/playback/links.ts
 msgid "Torrent"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Tournament coverage only"
 msgstr ""
 
 #: src/lib/playback/controller.ts
@@ -6684,6 +6773,10 @@ msgstr ""
 msgid "Unfinished"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "Unfollow"
+msgstr ""
+
 #: src/features/player/options.tsx
 #: src/lib/playback/controller.ts
 msgid "Unknown language"
@@ -6732,6 +6825,7 @@ msgid "Up to date."
 msgstr ""
 
 #: src/app/home/page.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Upcoming"
 msgstr ""
 
@@ -6778,6 +6872,10 @@ msgstr ""
 
 #: src/app/settings/subtitles.tsx
 msgid "Use another font"
+msgstr ""
+
+#: src/app/live-tv/_components/native-sources.tsx
+msgid "Use automatic guide instead"
 msgstr ""
 
 #: src/app/sign-in/page.tsx
@@ -6910,6 +7008,10 @@ msgstr ""
 msgid "View"
 msgstr ""
 
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "View league"
+msgstr ""
+
 #: src/app/settings/_components/licenses.tsx
 #: src/app/settings/about.tsx
 msgid "Visit"
@@ -6950,6 +7052,10 @@ msgstr ""
 
 #: src/app/settings/streaming.tsx
 msgid "VPN"
+msgstr ""
+
+#: src/app/live-tv/_components/sports-scores.tsx
+msgid "vs"
 msgstr ""
 
 #: src/app/settings/starting.tsx
@@ -6995,6 +7101,7 @@ msgid "Watch as someone else on this configuration. A profile with a PIN needs i
 msgstr ""
 
 #: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 msgid "Watch live"
 msgstr ""
 
@@ -7260,7 +7367,7 @@ msgstr ""
 msgid "Yellow"
 msgstr ""
 
-#: src/app/live-tv/_components/sports-hub.tsx
+#: src/app/live-tv/_components/sports-scores.tsx
 #: src/app/live-tv/page.tsx
 msgid "Yesterday"
 msgstr ""

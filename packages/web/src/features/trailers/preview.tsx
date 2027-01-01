@@ -210,6 +210,8 @@ export interface TrailerPreviewProps {
   over?: boolean;
   /** Over the whole window with the player's controls, with sound. */
   full?: boolean;
+  /** The item backdrop already fills the window, even with controls closed. */
+  viewport?: boolean;
   /** Fades out at its bottom and start into a background taken from artwork. */
   soft?: boolean;
   /** Whether the picture shows, so what covers it can fade. */
@@ -296,6 +298,7 @@ export function TrailerPreview(props: TrailerPreviewProps) {
       url={found.url}
       originalLanguage={found.originalLanguage}
       prefs={prefs.prefs}
+      viewport={!!props.viewport}
       host={currentHost().player}
       full={full}
       onExitFull={props.onExitFull}
@@ -336,6 +339,7 @@ function PlayedPreview({
   originalLanguage,
   prefs,
   host,
+  viewport,
   frame,
   hole,
   radius,
@@ -357,6 +361,7 @@ function PlayedPreview({
   originalLanguage: string | undefined;
   prefs: PlaybackPrefs;
   host: EngineFactory | undefined;
+  viewport: boolean;
   full: boolean;
   several: boolean;
   onExitFull?: () => void;
@@ -402,7 +407,7 @@ function PlayedPreview({
   // Drawn a pixel past the hole, so rounding never leaves a seam.
   const placed = React.useMemo<VideoFrame | null>(
     () =>
-      full
+      full || viewport
         ? null
         : {
             x: frame.x - 1,
@@ -417,7 +422,7 @@ function PlayedPreview({
             bottomRadius: over ? radius : 0,
             subtitles: false,
           },
-    [full, frame, over, shown, radius]
+    [full, viewport, frame, over, shown, radius]
   );
   const setFrame = useLatest(player.setFrame);
   React.useEffect(() => {
@@ -430,10 +435,17 @@ function PlayedPreview({
     [host, setFrame]
   );
   useVideoHole(
-    host && shown && !full && !over ? hole : null,
+    host && shown && !full && !over && !viewport ? hole : null,
     radius,
     soft ? FADE : 0
   );
+  // A window-sized backdrop needs neither a cropped native frame nor an SVG cutout.
+  React.useLayoutEffect(() => {
+    if (!host || !viewport || !shown || full) return;
+    const root = document.documentElement;
+    root.setAttribute('data-trailer-backdrop', '');
+    return () => root.removeAttribute('data-trailer-backdrop');
+  }, [host, viewport, shown, full]);
   usePlayerPage(full);
   React.useEffect(() => {
     if (!full) return;
@@ -452,7 +464,7 @@ function PlayedPreview({
             autoPlay
             playsInline
             style={
-              full
+              full || viewport
                 ? undefined
                 : {
                     left: frame.x,
@@ -469,6 +481,7 @@ function PlayedPreview({
                 ? ['inset-0 z-40 h-full w-full bg-black', OBJECT_FIT[fit]]
                 : [
                     over ? 'z-[31]' : '-z-[5]',
+                    viewport && 'inset-0 h-full w-full',
                     'object-cover transition-opacity duration-500',
                     !shown && 'opacity-0',
                   ]

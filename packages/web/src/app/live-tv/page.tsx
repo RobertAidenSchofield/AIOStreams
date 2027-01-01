@@ -89,7 +89,7 @@ const NUMBER_PAGES = 20;
 const DETAILS_DELAY_MS = 150;
 
 const PAGE = cn(
-  'relative z-[1] flex flex-col gap-4 px-4 lg:ps-0 lg:pe-10',
+  'relative z-[1] flex min-w-0 flex-col gap-3 px-4 pb-4 lg:gap-5 lg:ps-2 lg:pe-8 lg:pb-6 [&_[data-ui=page-header]]:gap-2 [&_[data-ui=filter-bar]]:flex-nowrap [&_[data-ui=filter-bar]]:overflow-x-auto [&_[data-ui=filter-bar]]:px-1 [&_[data-ui=filter-bar]]:py-1.5',
   PAGE_TOP,
   FIT_WINDOW
 );
@@ -577,7 +577,7 @@ export function LiveTvPage({
             {shown && (
               <div
                 data-ui="programme-details"
-                className="flex min-w-0 items-center gap-2"
+                className="flex min-w-0 items-center gap-3 rounded-xl bg-white/5 px-3 py-2"
               >
                 <div className="min-w-0 flex-1" aria-live="polite">
                   <p className="truncate text-xs text-[--muted]">
@@ -616,9 +616,9 @@ export function LiveTvPage({
           <div
             data-ui="live-top"
             // Never less than the header and a programme's details with their buttons take.
-            className="flex h-[max(min(40%,22rem),17rem)] flex-none gap-6"
+            className="flex h-[clamp(16rem,39%,22rem)] flex-none gap-5"
           >
-            <div className="flex min-w-0 flex-1 flex-col gap-5">
+            <div className="flex min-w-0 flex-1 flex-col gap-3">
               {header}
               {shown && (
                 <ProgrammeDetails
@@ -641,7 +641,7 @@ export function LiveTvPage({
               onPress={() =>
                 docked ? expandPlayback() : shown && watch(shown)
               }
-              className="h-full w-auto flex-none"
+              className="h-full w-auto max-w-[44%] flex-none self-center"
             />
           </div>
         )}
@@ -649,7 +649,7 @@ export function LiveTvPage({
           <GuidePlaceholder className="min-h-0 flex-1" />
         ) : (
           empty || (
-            <div data-nav-start className="flex min-h-0 flex-1 flex-col pb-4">
+            <div data-nav-start className="flex min-h-0 flex-1 flex-col">
               <Guide
                 compact={!wide}
                 className="min-h-0 flex-1"
@@ -697,13 +697,10 @@ export function LiveTvPage({
     )
   );
 
-  const guideWarning = React.useMemo(() => {
-    if (!hasNativeIptv() || hasGuide) return null;
-    const withError = (nativeSources.data ?? []).find(
-      (s) => s.enabled && s.lastError
-    );
-    return withError?.lastError ?? null;
-  }, [hasGuide, nativeSources.data]);
+  const guideWarning =
+    hasNativeIptv() && !hasGuide
+      ? nativeSources.data?.find((s) => s.enabled && s.lastError)?.lastError
+      : null;
 
   return (
     <div
@@ -736,7 +733,7 @@ export function LiveTvPage({
         {wide && (
           <aside
             data-ui="live-side"
-            className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 pb-6"
+            className="flex min-h-0 min-w-0 flex-1 flex-col gap-5"
           >
             <Preview
               channel={shown}

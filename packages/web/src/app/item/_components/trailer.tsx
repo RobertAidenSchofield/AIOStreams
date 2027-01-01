@@ -171,8 +171,8 @@ export function useItemTrailer(item: BaseItemDto | undefined) {
               full && 'opacity-0'
             )}
           >
-            <div className="absolute inset-0 bg-gradient-to-r from-[--background] to-transparent rtl:bg-gradient-to-l" />
-            <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[--background] to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/30 to-transparent rtl:bg-gradient-to-l" />
+            <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/90 to-transparent" />
           </div>
           <TrailerVeil shown={shown} />
         </div>,
@@ -183,7 +183,7 @@ export function useItemTrailer(item: BaseItemDto | undefined) {
           item={item}
           spot={spot}
           full={full}
-          soft
+          viewport
           onShown={(on, trailer) => {
             setShown(on);
             setName(trailer.name);

@@ -4,6 +4,10 @@ import lingui from 'eslint-plugin-lingui';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
+  {
+    files: ['src/app/live-tv/**/*.tsx'],
+    rules: { 'react-hooks/rules-of-hooks': 'error' },
+  },
   { ignores: ['dist/**', 'dist-standalone/**'] },
   {
     files: ['src/**/*.{ts,tsx}'],
@@ -11,7 +15,6 @@ export default tseslint.config(
       parser: tseslint.parser,
       parserOptions: { projectService: true },
     },
-    // React's hooks plugin only so its disable comments resolve.
     plugins: { lingui, 'react-hooks': reactHooks },
     linterOptions: { reportUnusedDisableDirectives: 'off' },
     rules: {

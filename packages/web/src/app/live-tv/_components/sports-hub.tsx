@@ -221,6 +221,7 @@ export default function SportsHub({
     );
   }
 
+  const showTray = mode === 'choose' || selected.length > 0;
   return (
     <>
       <div data-nav-top className="flex flex-wrap items-center gap-2">
@@ -235,77 +236,81 @@ export default function SportsHub({
           aria-pressed={mode === 'choose'}
           onClick={() => setMode('choose')}
         >{t`Channels`}</BarButton>
-        <div className="ms-auto flex flex-wrap items-center gap-2">
-          <BarButton
-            aria-pressed={layout === 'grid'}
-            className="aria-pressed:bg-white/25"
-            onClick={() => setLayout('grid')}
-          >
-            <BiGridAlt className="size-4" />
-            {t`Grid`}
-          </BarButton>
-          <BarButton
-            aria-pressed={layout === 'focus'}
-            className="aria-pressed:bg-white/25"
-            onClick={() => setLayout('focus')}
-          >
-            <BiLayout className="size-4" />
-            {t`Focus`}
-          </BarButton>
-          <BarButton
-            disabled={selected.length < 2}
-            className="bg-brand-600 font-semibold text-white disabled:opacity-40"
-            onClick={() => {
-              closePlayback();
-              setMode('watch');
-            }}
-          >
-            {t`Launch Multiview`} ({selected.length}/{maxTiles})
-          </BarButton>
-        </div>
+        {showTray && (
+          <div className="ms-auto flex flex-wrap items-center gap-2">
+            <BarButton
+              aria-pressed={layout === 'grid'}
+              className="aria-pressed:bg-white/25"
+              onClick={() => setLayout('grid')}
+            >
+              <BiGridAlt className="size-4" />
+              {t`Grid`}
+            </BarButton>
+            <BarButton
+              aria-pressed={layout === 'focus'}
+              className="aria-pressed:bg-white/25"
+              onClick={() => setLayout('focus')}
+            >
+              <BiLayout className="size-4" />
+              {t`Focus`}
+            </BarButton>
+            <BarButton
+              disabled={selected.length < 2}
+              className="bg-brand-600 font-semibold text-white disabled:opacity-40"
+              onClick={() => {
+                closePlayback();
+                setMode('watch');
+              }}
+            >
+              {t`Launch Multiview`} ({selected.length}/{maxTiles})
+            </BarButton>
+          </div>
+        )}
       </div>
 
       {/* Selected Multiview slots tray */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {Array.from({ length: maxTiles }, (_, idx) => {
-          const ch = selected[idx];
-          const logo = ch ? posterUrl(client, ch, { maxWidth: 96 }) : null;
-          return ch ? (
-            <button
-              key={ch.Id}
-              type="button"
-              onClick={() => toggle(ch)}
-              className="flex items-center gap-2 rounded-xl border border-brand-400/50 bg-brand-500/15 px-3 py-2 text-start transition-colors hover:bg-brand-500/25 focus-visible:ring-2 focus-visible:ring-white"
-            >
-              {logo && (
-                <img
-                  src={logo}
-                  alt=""
-                  className="size-6 flex-none rounded object-contain"
-                />
-              )}
-              <span className="min-w-0 flex-1 truncate text-xs font-semibold">
-                {idx === 0 && layout === 'focus' ? t`Main · ` : ''}
-                {ch.Name}
-              </span>
-              <BiX className="size-4 flex-none text-white/70" />
-            </button>
-          ) : (
-            <div
-              key={idx}
-              className="flex items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.02] px-3 py-2 text-xs text-[--muted]"
-            >
-              {idx === 0 && layout === 'focus'
-                ? t`Main screen`
-                : t`Slot ${ph({ slot: idx + 1 })}`}
-            </div>
-          );
-        })}
-      </div>
+      {showTray && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {Array.from({ length: maxTiles }, (_, idx) => {
+            const ch = selected[idx];
+            const logo = ch ? posterUrl(client, ch, { maxWidth: 96 }) : null;
+            return ch ? (
+              <button
+                key={ch.Id}
+                type="button"
+                onClick={() => toggle(ch)}
+                className="flex items-center gap-2 rounded-xl border border-brand-400/50 bg-brand-500/15 px-3 py-2 text-start transition-colors hover:bg-brand-500/25 focus-visible:ring-2 focus-visible:ring-white"
+              >
+                {logo && (
+                  <img
+                    src={logo}
+                    alt=""
+                    className="size-6 flex-none rounded object-contain"
+                  />
+                )}
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold">
+                  {idx === 0 && layout === 'focus' ? t`Main · ` : ''}
+                  {ch.Name}
+                </span>
+                <BiX className="size-4 flex-none text-white/70" />
+              </button>
+            ) : (
+              <div
+                key={idx}
+                className="flex items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.02] px-3 py-2 text-xs text-[--muted]"
+              >
+                {idx === 0 && layout === 'focus'
+                  ? t`Main screen`
+                  : t`Slot ${ph({ slot: idx + 1 })}`}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <div
         data-nav-start
-        className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-6"
+        className="-mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1 py-1"
       >
         {mode === 'scores' ? <Scores {...picks} /> : <Choose {...picks} />}
       </div>
