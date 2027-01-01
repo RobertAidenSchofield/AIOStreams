@@ -4,6 +4,7 @@ import { parseStandings, parseSummary } from './sports-details.js';
 import {
   parseScoreboard,
   rankChannels,
+  createChannelRanker,
   canDiscover,
   canWatch,
   sportsLeagues,
@@ -244,4 +245,17 @@ test('standings use supplied positions and summary keeps scoreless statistics', 
     },
   });
   assert.equal(summary.teams[0].stats[0].value, '0');
+});
+
+test('shared guide matching preserves each kickoff window and programme selection', () => {
+  const later = { ...game, id: 'late', start: game.start + 3 * 3600000 };
+  const replay = {
+    ...listing,
+    StartDate: '2026-10-01T23:00:00Z',
+    EndDate: '2026-10-02T01:00:00Z',
+  };
+  const rank = createChannelRanker([listing, replay], channels);
+  assert.deepEqual(rank(game), rankChannels(game, [listing], channels));
+  assert.deepEqual(rank(later), rankChannels(later, [replay], channels));
+  assert.equal(rank(later)[0].programme, replay);
 });

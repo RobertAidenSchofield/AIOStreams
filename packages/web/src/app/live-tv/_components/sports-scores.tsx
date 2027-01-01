@@ -329,7 +329,10 @@ function Scoreboard({
         .map((g) => [fixtureKey(g), g.start, g.home.name, g.away.name])
         .sort(),
     ],
-    initialPageParam: 0,
+    initialPageParam: {
+      offset: 0,
+      serverTotal: undefined as number | undefined,
+    },
     enabled:
       shown &&
       tab !== 'standings' &&
@@ -341,11 +344,14 @@ function Scoreboard({
     queryFn: ({ pageParam, signal }) =>
       discovery.scanGames({
         games: active,
-        offset: pageParam,
+        ...pageParam,
         hasServerChannels,
         signal,
       }),
-    getNextPageParam: (last) => last.next,
+    getNextPageParam: (last) =>
+      last.next === undefined
+        ? undefined
+        : { offset: last.next, serverTotal: last.serverTotal },
   });
   const { data, isFetching, hasNextPage, isError, fetchNextPage } = results;
   const last = data?.pages.at(-1);

@@ -29,6 +29,7 @@ export interface NativeGroupSummary {
 
 export interface ServerLiveTvAdapter {
   getChannels(params: {
+    includeCurrentProgram?: boolean;
     startIndex: number;
     limit: number;
     isFavorite?: boolean;
@@ -54,6 +55,7 @@ export interface NativeLiveTvAdapter {
   guideInfo(): Promise<GuideInfoSnapshot>;
   groups(): Promise<NativeGroupSummary[]>;
   channels(params: {
+    includeCurrentProgram?: boolean;
     group?: string;
     favorites?: boolean;
     query?: string;
@@ -73,6 +75,8 @@ export interface NativeLiveTvAdapter {
 }
 
 export interface ChannelPageRequest {
+  includeCurrentProgram?: boolean;
+  serverTotal?: number;
   group: string;
   offset: number;
   limit: number;
@@ -129,9 +133,8 @@ export function mergeLiveTvView(
       },
     } as BaseItemDto;
   }
-  const srvExt = (
-    srv as { aiostreams?: { guide?: boolean; groups?: boolean } }
-  ).aiostreams;
+  const srvExt = (srv as { aiostreams?: { guide?: boolean; groups?: boolean } })
+    .aiostreams;
   return {
     ...srv,
     aiostreams: {
@@ -150,7 +153,9 @@ function isUsableChannel(item: BaseItemDto | undefined): item is BaseItemDto {
 }
 
 export interface LiveTvCatalog {
-  loadChannelPage(req: ChannelPageRequest): Promise<BaseItemDtoQueryResult>;
+  loadChannelPage(
+    req: ChannelPageRequest
+  ): Promise<BaseItemDtoQueryResult & { serverTotal?: number }>;
   findChannelByNumber(number: string): Promise<BaseItemDto | undefined>;
   loadGuideRange(
     hasServerChannels: boolean
@@ -183,8 +188,15 @@ export function createLiveTvCatalog(deps: {
 
   return {
     async loadChannelPage(req) {
-      const { group, offset, limit, query, recentIds, hasServerChannels, signal } =
-        req;
+      const {
+        group,
+        offset,
+        limit,
+        query,
+        recentIds,
+        hasServerChannels,
+        signal,
+      } = req;
 
       if (group === CATALOG_RECENT) {
         const wanted = recentIds ?? [];
@@ -214,11 +226,18 @@ export function createLiveTvCatalog(deps: {
 
       if (isNativeGroupId(group)) {
         if (!native) return { Items: [], TotalRecordCount: 0 };
-        return native.channels({ group, query, offset, limit });
+        return native.channels({
+          group,
+          query,
+          offset,
+          limit,
+          includeCurrentProgram: req.includeCurrentProgram,
+        });
       }
 
       const fetchServer = (startIndex: number, take: number) =>
         server.getChannels({
+          includeCurrentProgram: req.includeCurrentProgram,
           startIndex,
           limit: take,
           isFavorite: group === CATALOG_FAVOURITES || undefined,
@@ -231,6 +250,7 @@ export function createLiveTvCatalog(deps: {
 
       if (native && (group === CATALOG_ALL || group === CATALOG_FAVOURITES)) {
         const local = await native.channels({
+          includeCurrentProgram: req.includeCurrentProgram,
           favorites: group === CATALOG_FAVOURITES,
           query,
           offset,
@@ -242,13 +262,16 @@ export function createLiveTvCatalog(deps: {
           return { Items: localItems, TotalRecordCount: localTotal };
         }
         if (localItems.length >= limit) {
-          const probe = await fetchServer(0, 1).catch(() => ({
-            Items: [],
-            TotalRecordCount: 0,
-          }));
+          // Carry only successful counts within this scan. Retry failed probes on the next page.
+          const serverTotal =
+            (offset > 0 ? req.serverTotal : undefined) ??
+            (await fetchServer(0, 1).catch(() => undefined))
+              ?.TotalRecordCount ??
+            undefined;
           return {
             Items: localItems,
-            TotalRecordCount: localTotal + (probe.TotalRecordCount ?? 0),
+            TotalRecordCount: localTotal + (serverTotal ?? 0),
+            serverTotal,
           };
         }
         const serverStart = Math.max(0, offset - localTotal);

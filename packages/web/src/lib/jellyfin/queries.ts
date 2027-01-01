@@ -25,6 +25,7 @@ import {
   useNativeGuideInfo,
 } from '@/lib/iptv/native';
 import { isNativeItemId, mergeLiveTvView } from '@/lib/live-tv/catalog';
+import { recentNativeChannel } from '@/lib/live-tv/playback';
 import { buildLiveTvCatalog } from '@/lib/live-tv/adapters';
 
 export const PAGE = 60;
@@ -526,7 +527,10 @@ export function useFetchItem() {
   return (itemId: string) => queryClient.fetchQuery(options(itemId));
 }
 
-export function useItem(itemId: string, opts: { page?: boolean } = {}) {
+export function useItem(
+  itemId: string,
+  opts: { page?: boolean; playback?: boolean } = {}
+) {
   const { client, user } = useSession();
   const queryClient = useQueryClient();
   const listed = React.useMemo(
@@ -539,7 +543,24 @@ export function useItem(itemId: string, opts: { page?: boolean } = {}) {
   const options = useItemOptions()(itemId);
   if (opts.page && itemId && !queryClient.getQueryState(options.queryKey))
     void queryClient.prefetchQuery(options);
-  return useQuery({ ...options, placeholderData: listed, enabled: !!itemId });
+  // Seed only a new playback query. Preserve the guide timestamp so a zap
+  // never extends its freshness, and explicit refreshes still reach Android.
+  const guide = React.useMemo(
+    () =>
+      opts.playback &&
+      isNativeItemId(itemId) &&
+      !queryClient.getQueryState(['jf', client.base, user.Id, 'item', itemId])
+        ? recentNativeChannel(queryClient, ['jf', client.base, user.Id], itemId)
+        : undefined,
+    [opts.playback, itemId, queryClient, client.base, user.Id]
+  );
+  return useQuery({
+    ...options,
+    initialData: guide?.channel,
+    initialDataUpdatedAt: guide?.updatedAt,
+    placeholderData: listed,
+    enabled: !!itemId,
+  });
 }
 
 function useShowOptions() {

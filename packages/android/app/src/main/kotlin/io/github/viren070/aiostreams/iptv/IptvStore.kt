@@ -859,6 +859,7 @@ internal class IptvStore(
         query: String? = null,
         offset: Int = 0,
         limit: Int = 100,
+        includeCurrentProgram: Boolean = true,
     ): Pair<List<IptvChannelRecord>, Int> {
         claimLegacySourcesIfNeeded(profileKey)
         val where = mutableListOf("s.enabled = 1")
@@ -898,7 +899,7 @@ internal class IptvStore(
         ).use { c ->
             while (c.moveToNext()) raw.add(readChannelCursor(c))
         }
-        return attachNowNextBatch(raw, now) to total
+        return (if (includeCurrentProgram) attachNowNextBatch(raw, now) else raw) to total
     }
 
     fun channelById(id: Long): IptvChannelRecord? {

@@ -176,7 +176,10 @@ class IptvChannel(
                         put("items", buildJsonArray { rows.forEach { add(channelDto(it)) } })
                     }
                 } else {
-                    val (rows, total) = store.channels(profileKey, groupName, favOnly, query, offset, limit)
+                    val (rows, total) = store.channels(
+                        profileKey, groupName, favOnly, query, offset, limit,
+                        includeCurrentProgram = msg.bool("includeCurrentProgram") != false,
+                    )
                     buildJsonObject {
                         put("total", total)
                         put("items", buildJsonArray { rows.forEach { add(channelDto(it)) } })

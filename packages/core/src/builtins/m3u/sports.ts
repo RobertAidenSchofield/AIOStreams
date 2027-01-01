@@ -220,10 +220,46 @@ type Listing = {
   EndDate?: string | null;
   ChannelId?: string | null;
 };
+type Channel = { Id?: string | null; Name?: string | null };
+
 export function rankChannels<T extends Listing>(
   game: Fixture,
   programmes: T[],
-  channels: { Id?: string | null; Name?: string | null }[]
+  channels: Channel[]
+) {
+  if (!canDiscover(game)) return [];
+  return createChannelRanker(programmes, channels)(game);
+}
+
+/** Reuse parsed times and normalized guide text only within one channel page and kickoff group. */
+export function createChannelRanker<T extends Listing>(
+  programmes: T[],
+  channels: Channel[]
+) {
+  const ids = new Set(channels.map((c) => c.Id));
+  const listings = programmes.flatMap((p) => {
+    if (!p.ChannelId || !ids.has(p.ChannelId)) return [];
+    const start = Date.parse(p.StartDate ?? '');
+    const end = Date.parse(p.EndDate ?? '');
+    return start < end ? [{ p, id: p.ChannelId, start, end }] : [];
+  });
+  const lines = new Map<string, string>();
+  const lineFor = (text: string) => {
+    let line = lines.get(text);
+    if (line === undefined) {
+      line = ' ' + words(text) + ' ';
+      lines.set(text, line);
+    }
+    return line;
+  };
+  return (game: Fixture) => rankListings(game, listings, channels, lineFor);
+}
+
+function rankListings<T extends Listing>(
+  game: Fixture,
+  listings: { p: T; id: string; start: number; end: number }[],
+  channels: Channel[],
+  lineFor: (text: string) => string
 ) {
   if (!canDiscover(game)) return [];
   const h = terms(game.home),
@@ -236,7 +272,7 @@ export function rankChannels<T extends Listing>(
   const tournament = game.competition && words(game.competition);
   const series = game.league && words(game.league);
   const both = (text: string) => {
-    const line = ' ' + words(text) + ' ';
+    const line = lineFor(text);
     if (game.session && series) {
       const session = words(game.session);
       const seriesMatch =
@@ -269,14 +305,9 @@ export function rankChannels<T extends Listing>(
     string,
     { id: string; rank: number; distance: number; programme?: T }
   >();
-  const ids = new Set(channels.map((c) => c.Id));
-  for (const p of programmes) {
-    if (!p.ChannelId || !ids.has(p.ChannelId)) continue;
-    const start = Date.parse(p.StartDate ?? ''),
-      end = Date.parse(p.EndDate ?? '');
+  for (const { p, id, start, end } of listings) {
     const distance = Math.abs(start - game.start);
     if (
-      !(start < end) ||
       end <= game.start ||
       start > game.start + 90 * 60000 ||
       start < game.start - 3 * 3600000
@@ -298,19 +329,17 @@ export function rankChannels<T extends Listing>(
           : tournament &&
               game.league &&
               leagues[game.league].startsWith('tennis/') &&
-              (' ' + words(title + ' ' + subtitle) + ' ').includes(
-                ' ' + tournament + ' '
-              )
+              lineFor(title + ' ' + subtitle).includes(' ' + tournament + ' ')
             ? 5
             : 0;
-    const previous = found.get(p.ChannelId);
+    const previous = found.get(id);
     if (
       rank &&
       (!previous ||
         rank < previous.rank ||
         (rank === previous.rank && distance < previous.distance))
     )
-      found.set(p.ChannelId, { id: p.ChannelId, rank, distance, programme: p });
+      found.set(id, { id, rank, distance, programme: p });
   }
   for (const c of channels)
     if (c.Id && (found.get(c.Id)?.rank ?? 6) > 4 && both(c.Name ?? ''))

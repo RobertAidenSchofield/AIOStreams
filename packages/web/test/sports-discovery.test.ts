@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Fixture } from '@aiostreams/core/src/builtins/m3u/sports';
 import {
+  CATALOG_ALL,
   createLiveTvCatalog,
   type NativeLiveTvAdapter,
   type ServerLiveTvAdapter,
@@ -29,7 +30,10 @@ const sampleGame: Fixture = {
   },
 };
 
-function makeCatalog() {
+function makeCatalog(
+  onServerPage?: (includeCurrentProgram?: boolean) => void,
+  onNativePage?: (includeCurrentProgram?: boolean) => void
+) {
   const nativeChannels: BaseItemDto[] = [
     { Id: 'local-iptv:ch:1', Type: 'TvChannel', Name: 'US | ESPN HD' },
     {
@@ -55,7 +59,8 @@ function makeCatalog() {
     async groups() {
       return [];
     },
-    async channels({ offset = 0, limit = 100 }) {
+    async channels({ offset = 0, limit = 100, includeCurrentProgram }) {
+      onNativePage?.(includeCurrentProgram);
       return {
         Items: nativeChannels.slice(offset, offset + limit),
         TotalRecordCount: nativeChannels.length,
@@ -92,7 +97,8 @@ function makeCatalog() {
   };
 
   const server: ServerLiveTvAdapter = {
-    async getChannels({ startIndex, limit }) {
+    async getChannels({ startIndex, limit, includeCurrentProgram }) {
+      onServerPage?.(includeCurrentProgram);
       return {
         Items: serverChannels.slice(startIndex, startIndex + limit),
         TotalRecordCount: serverChannels.length,
@@ -226,4 +232,64 @@ test('cancelled score requests do not trigger Android fallback', async () => {
     discovery.loadScoreboard('NFL', '20261230', controller.signal)
   );
   assert.equal(fallback, false);
+});
+
+test('mixed scans probe once, include the server page and refresh on restart', async () => {
+  let requests = 0;
+  const discovery = createSportsDiscovery({
+    catalog: makeCatalog(() => requests++),
+    scoreboard: { fetchPrimary: async () => [] },
+  });
+  const scan = (offset: number, serverTotal?: number) =>
+    discovery.scanGames({
+      games: [sampleGame],
+      offset,
+      serverTotal,
+      limit: 1,
+      hasServerChannels: true,
+    });
+  const first = await scan(0);
+  const second = await scan(first.next!, first.serverTotal);
+  assert.equal(requests, 1);
+  assert.equal(second.next, 2);
+  const last = await scan(second.next!, second.serverTotal);
+  assert.equal(last.checked, 3);
+  assert.equal(last.next, undefined);
+  assert.equal(requests, 2);
+  await scan(0);
+  assert.equal(requests, 3);
+});
+
+test('discovery skips current programmes on both sources while browsing keeps them', async () => {
+  const requests: boolean[] = [];
+  const observe = (include = true) => requests.push(include);
+  const catalog = makeCatalog(observe, observe);
+  const discovery = createSportsDiscovery({
+    catalog,
+    scoreboard: { fetchPrimary: async () => [] },
+  });
+  const options = { offset: 0, limit: 10, hasServerChannels: true };
+  await discovery.scanGames({ games: [sampleGame], ...options });
+  await catalog.loadChannelPage({ group: CATALOG_ALL, ...options });
+  assert.deepEqual(requests, [false, false, true, true]);
+});
+
+test('a failed server count is retried on the next native page', async () => {
+  let attempts = 0;
+  const discovery = createSportsDiscovery({
+    catalog: makeCatalog(() => {
+      if (++attempts === 1) throw new Error('temporarily unavailable');
+    }),
+    scoreboard: { fetchPrimary: async () => [] },
+  });
+  const options = { games: [sampleGame], limit: 1, hasServerChannels: true };
+  const first = await discovery.scanGames({ ...options, offset: 0 });
+  assert.equal(first.total, 2);
+  const second = await discovery.scanGames({
+    ...options,
+    offset: first.next!,
+    serverTotal: first.serverTotal,
+  });
+  assert.equal(second.total, 3);
+  assert.equal(second.next, 2);
 });

@@ -16,6 +16,8 @@ import { Button } from '@aiostreams/ui/button';
 import { copyToClipboard } from '@aiostreams/ui/utils/clipboard';
 import { cn } from '@aiostreams/ui/core/styling';
 import { useSession } from '@/lib/jellyfin/session';
+import { resolvePlaybackSourceId } from '@/lib/live-tv/catalog';
+import { readyLiveSource } from '@/lib/live-tv/playback';
 import { useItem } from '@/lib/jellyfin/queries';
 import {
   useLaterSubtitles,
@@ -230,17 +232,28 @@ export function PlayerPage({
       ? download
       : undefined;
   const { client } = useSession();
-  const fetched = useItem(itemId);
+  const fetched = useItem(itemId, { playback: true });
   const item = { ...fetched, data: fetched.data ?? local?.item };
-  const listed = usePlaybackInfo(itemId, { enabled: !local && !sourceId });
+  const maxBitrate = useMaxBitrate();
+  const listed = usePlaybackInfo(itemId, {
+    enabled: !local && !sourceId,
+    startLive: !maxBitrate && !sourceId,
+  });
   const [instead, setInstead] = React.useState<string>();
   const [autoPlay] = useSetting(settings.playback.autoPlayFirst);
-  const named =
-    instead || sourceId || playableSources(listed.data)[0]?.Id || undefined;
-  const info = usePlaybackInfo(itemId, {
+  const first = playableSources(listed.data)[0];
+  const named = instead || sourceId || first?.Id || undefined;
+  const useListed =
+    !instead &&
+    !sourceId &&
+    !maxBitrate &&
+    !!listed.data?.PlaySessionId &&
+    readyLiveSource(first);
+  const version = usePlaybackInfo(itemId, {
     sourceId: named,
-    enabled: !local && !!named,
+    enabled: !local && !!named && !useListed,
   });
+  const info = useListed ? listed : version;
   const playback = usePlaybackPrefs();
   const picks = useRememberedPicks();
   useSessionPage(mini);
@@ -953,7 +966,10 @@ function Player({
     if (channel)
       return playOn({
         itemId: channel,
-        sourceId: lastVersions.get(channel)?.id ?? '',
+        sourceId: resolvePlaybackSourceId(
+          channel,
+          lastVersions.get(channel)?.id ?? ''
+        ),
         startMs: 0,
       });
     ended.onEnded();

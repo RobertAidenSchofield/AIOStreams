@@ -16,20 +16,38 @@ import { lastCatalog } from './lib/settings';
 import { openStartPage } from './lib/start-page';
 import { HomePage } from './app/home/page';
 import { DiscoverIndex, DiscoverPage } from './app/discover/page';
-import { FavouritesPage } from './app/favourites/page';
-import { CalendarPage } from './app/calendar/page';
-import { LiveTvPage } from './app/live-tv/page';
 import { SearchPage } from './app/search/page';
 import { ItemPage } from './app/item/page';
-import { PersonPage } from './app/person/page';
-import { HistoryPage } from './app/history/page';
-import { DownloadsPage } from './app/downloads/page';
 import { openPlayback } from './lib/playback/session';
 import { endNowPlaying } from './lib/playback/now-playing';
-import { TrailerPage } from './app/trailer/page';
+import { LoadingSpinner } from '@aiostreams/ui/loading-spinner';
 import { Button } from '@aiostreams/ui/button';
 import { LuffyError } from '@aiostreams/ui/shared/luffy-error';
-import { SettingsPage } from './app/settings/page';
+
+const HistoryPage = React.lazy(() =>
+  import('./app/history/page').then((m) => ({ default: m.HistoryPage }))
+);
+const DownloadsPage = React.lazy(() =>
+  import('./app/downloads/page').then((m) => ({ default: m.DownloadsPage }))
+);
+const FavouritesPage = React.lazy(() =>
+  import('./app/favourites/page').then((m) => ({ default: m.FavouritesPage }))
+);
+const CalendarPage = React.lazy(() =>
+  import('./app/calendar/page').then((m) => ({ default: m.CalendarPage }))
+);
+const LiveTvPage = React.lazy(() =>
+  import('./app/live-tv/page').then((m) => ({ default: m.LiveTvPage }))
+);
+const PersonPage = React.lazy(() =>
+  import('./app/person/page').then((m) => ({ default: m.PersonPage }))
+);
+const SettingsPage = React.lazy(() =>
+  import('./app/settings/page').then((m) => ({ default: m.SettingsPage }))
+);
+const TrailerPage = React.lazy(() =>
+  import('./app/trailer/page').then((m) => ({ default: m.TrailerPage }))
+);
 
 declare module '@tanstack/react-router' {
   interface StaticDataRouteOption {
@@ -223,7 +241,13 @@ function TrailerRouteView(): React.ReactElement {
   // Here, not in the page, which each trailer remounts.
   React.useEffect(() => endNowPlaying, []);
   return (
-    <TrailerPage key={`${itemId}|${trailer}`} itemId={itemId} index={trailer} />
+    <React.Suspense fallback={<LoadingSpinner />}>
+      <TrailerPage
+        key={`${itemId}|${trailer}`}
+        itemId={itemId}
+        index={trailer}
+      />
+    </React.Suspense>
   );
 }
 

@@ -32,7 +32,7 @@ export function useMaxBitrate(): number | undefined {
 /** The first version carries the item's id; the web app keys every version by its own. */
 function withOwnId(source: SourceInfo): SourceInfo {
   const id = source.aiostreams?.id;
-  return id ? { ...source, Id: id } : source;
+  return id && id !== source.Id ? { ...source, Id: id } : source;
 }
 
 /* eslint-disable lingui/no-unlocalized-strings -- Jellyfin's field names */
@@ -55,6 +55,7 @@ export async function requestPlaybackInfo(
   userId: string,
   itemId: string,
   opts: {
+    startLive?: boolean;
     refresh?: boolean;
     sourceId?: string;
     profile?: object;
@@ -68,51 +69,55 @@ export async function requestPlaybackInfo(
     addonSubtitles?: boolean;
   } = {}
 ): Promise<PlaybackInfoResponse> {
-  return buildLiveTvCatalog(client, userId).loadPlaybackInfo(itemId, async () => {
-    const support = opts.support ?? playerSupport();
-    const listed =
-      !opts.sourceId && !opts.full && opts.purpose !== 'download'
-        ? { MediaSourceFields: LISTED_FIELDS.join(',') }
-        : {};
-    const addonSubtitles = opts.addonSubtitles ?? opts.purpose === 'download';
-    const ask = (extra?: object) =>
-      client.post<PlaybackInfoResponse>(
-        `/Items/${itemId}/PlaybackInfo`,
-        {
-          ...extra,
-          UserId: userId,
-          DeviceProfile: opts.profile ?? deviceProfile(opts.maxBitrate),
-          ...(opts.maxBitrate && { MaxStreamingBitrate: opts.maxBitrate }),
-          ...(opts.sourceId
-            ? { MediaSourceId: opts.sourceId }
-            : !opts.kept && { Fresh: true }),
-          ...(!addonSubtitles && { SkipSubtitles: true }),
-          ...(opts.refresh && { Refresh: true }),
-          AllVersions: true,
-          ...(support.headers && { EnableRequiredHttpHeaders: true }),
-          ...(support.youtube && { EnableYouTube: true }),
-          ...(support.torrent && { EnableTorrents: true }),
-          ...(support.usenet && { EnableUsenet: true }),
-        },
-        { userId, ...listed },
-        opts.purpose
-      );
-    let info = await ask();
-    // A server that converts weighs a file by the sound named, else it can skip
-    // the check; subtitles are the player's own to draw.
-    const named = opts.sourceId
-      ? info.MediaSources?.find((s) => s.Id === opts.sourceId)
-      : undefined;
-    if (named?.SupportsTranscoding && named.DefaultAudioStreamIndex != null)
-      info = await ask({
-        AudioStreamIndex: named.DefaultAudioStreamIndex,
-        SubtitleStreamIndex: -1,
-      });
-    return { ...info, MediaSources: info.MediaSources?.map(withOwnId) };
-  }).then((info) => ({
-    ...info,
-    MediaSources: info.MediaSources?.map(withOwnId),
-  }));
+  return buildLiveTvCatalog(client, userId)
+    .loadPlaybackInfo(itemId, async () => {
+      const support = opts.support ?? playerSupport();
+      const listed =
+        !opts.sourceId && !opts.full && opts.purpose !== 'download'
+          ? { MediaSourceFields: LISTED_FIELDS.join(',') }
+          : {};
+      const addonSubtitles = opts.addonSubtitles ?? opts.purpose === 'download';
+      const ask = (extra?: object) =>
+        client.post<PlaybackInfoResponse>(
+          `/Items/${itemId}/PlaybackInfo`,
+          {
+            ...extra,
+            UserId: userId,
+            DeviceProfile: opts.profile ?? deviceProfile(opts.maxBitrate),
+            ...(opts.maxBitrate && { MaxStreamingBitrate: opts.maxBitrate }),
+            ...(opts.sourceId
+              ? { MediaSourceId: opts.sourceId }
+              : !opts.kept && { Fresh: true }),
+            ...(!addonSubtitles && { SkipSubtitles: true }),
+            ...(opts.refresh && { Refresh: true }),
+            AllVersions: true,
+            ...(opts.startLive &&
+              listed.MediaSourceFields && { IncludeFirstLiveSource: true }),
+            ...(support.headers && { EnableRequiredHttpHeaders: true }),
+            ...(support.youtube && { EnableYouTube: true }),
+            ...(support.torrent && { EnableTorrents: true }),
+            ...(support.usenet && { EnableUsenet: true }),
+          },
+          { userId, ...listed },
+          opts.purpose
+        );
+      let info = await ask();
+      // A server that converts weighs a file by the sound named, else it can skip
+      // the check; subtitles are the player's own to draw.
+      const named = opts.sourceId
+        ? info.MediaSources?.find((s) => s.Id === opts.sourceId)
+        : undefined;
+      if (named?.SupportsTranscoding && named.DefaultAudioStreamIndex != null)
+        info = await ask({
+          AudioStreamIndex: named.DefaultAudioStreamIndex,
+          SubtitleStreamIndex: -1,
+        });
+      return info;
+    })
+    .then((info) => ({
+      ...info,
+      MediaSources: info.MediaSources?.map(withOwnId),
+    }));
 }
 
 function usePlaybackInfoRequest() {
@@ -122,6 +127,7 @@ function usePlaybackInfoRequest() {
     (
       itemId: string,
       opts: {
+        startLive?: boolean;
         refresh?: boolean;
         sourceId?: string;
         kept?: boolean;
@@ -183,6 +189,7 @@ export function usePlaybackInfo(
   itemId: string,
   opts: {
     listing?: boolean;
+    startLive?: boolean;
     /** The list takes one asked for in the last `PRELOADED_MS`. */
     preloaded?: boolean;
     kept?: boolean;
@@ -195,6 +202,9 @@ export function usePlaybackInfo(
   const request = usePlaybackInfoRequest();
   return useQuery({
     ...options(itemId, opts.sourceId, { purpose: opts.purpose }),
+    ...(opts.startLive && {
+      queryFn: () => request(itemId, { startLive: true }),
+    }),
     ...(opts.kept && {
       queryFn: () => request(itemId, { kept: true }),
       staleTime: Infinity,

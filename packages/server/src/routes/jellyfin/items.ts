@@ -974,7 +974,8 @@ export function mediaSourcesFrom(
   memo: PlaybackMemo,
   opts: {
     firstId: string;
-    tracks: TrackPreferences;
+    tracks?: TrackPreferences;
+    fullFirstSource?: boolean;
     requestedMsid?: string;
     offered?: MediaSourceRecord[];
     fields?: ReadonlySet<string>;
@@ -1018,7 +1019,7 @@ export function mediaSourcesFrom(
       noticePath: nothingToPlayPath(req, ctx),
       tracks: opts.tracks,
       originalLanguage: memo.titleMetadata?.originalLanguage,
-      fields: opts.fields,
+      fields: i === 0 && opts.fullFirstSource ? undefined : opts.fields,
     })
   );
 }

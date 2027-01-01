@@ -137,10 +137,12 @@ function scope(): Element {
 }
 
 /** Out of reach by its markup alone, before anything is measured. */
-const ruledOut = (el: HTMLElement) =>
+const excluded = (el: HTMLElement) =>
   el.matches(
     ':disabled, input[type=hidden], [contenteditable=false], [role=tabpanel], [tabindex="-1"]:not([role=tab]):not([role=radio])'
-  ) || !!el.closest('[inert], [aria-hidden=true], [data-nav=skip]');
+  );
+const SKIP = '[inert], [aria-hidden=true], [data-nav=skip]';
+const ruledOut = (el: HTMLElement) => excluded(el) || !!el.closest(SKIP);
 
 /** A focusable standing for its whole card (`data-nav-card`) is measured as its `data-nav-box`. */
 const rectOf = (el: HTMLElement) => {
@@ -301,8 +303,13 @@ function candidates(
     for (let i = at - NEIGHBOURS; i <= at + NEIGHBOURS; i++)
       if (all[i] && group.contains(all[i])) near.add(all[i]);
   const far = new Map<Element, boolean>();
+  // Descendants are consecutive in document order. Skip the rest of a hidden
+  // page without matching selectors against every retained card.
+  let skipped: Element | null = null;
   return all.filter((el) => {
-    if (ruledOut(el)) return false;
+    if (skipped?.contains(el)) return false;
+    skipped = el.closest(SKIP);
+    if (skipped || excluded(el)) return false;
     if (near.has(el)) return true;
     if (el.closest('[data-nav-out]')) return false;
     const box = el.closest(GROUP);
@@ -331,17 +338,21 @@ function along(
   dir: Direction
 ): HTMLElement | null {
   const row = from.closest('[data-nav-row]');
-  if (!row) return null;
-  const all = [...row.querySelectorAll<HTMLElement>(FOCUSABLE)];
-  const at = all.indexOf(from);
-  if (at < 0) return null;
-  const step = dir === 'right' ? 1 : -1;
-  for (let i = at + step; i >= 0 && i < all.length; i += step) {
-    if (ruledOut(all[i])) continue;
-    const to = rectOf(all[i]);
-    return distance(rect, to, dir)?.inLine && canFocus(all[i], to)
-      ? all[i]
-      : null;
+  if (!row || row === from || !from.matches(FOCUSABLE)) return null;
+  // Walk from focus so moving one card doesn't enumerate the entire row.
+  const walker = document.createTreeWalker(row, NodeFilter.SHOW_ELEMENT);
+  walker.currentNode = from;
+  const step = () =>
+    dir === 'right' ? walker.nextNode() : walker.previousNode();
+  for (let node = step(); node && node !== row; node = step()) {
+    if (
+      !(node instanceof HTMLElement) ||
+      !node.matches(FOCUSABLE) ||
+      ruledOut(node)
+    )
+      continue;
+    const to = rectOf(node);
+    return distance(rect, to, dir)?.inLine && canFocus(node, to) ? node : null;
   }
   return null;
 }
@@ -393,7 +404,7 @@ function nearest(
   const scored: Candidate[] = [];
   const els = everything
     ? [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-        (el) => !el.closest('[data-nav-out]')
+        (el) => !el.closest('[data-nav-out]') && !ruledOut(el)
       )
     : candidates(root, from, rect, dir);
   for (const el of els) {

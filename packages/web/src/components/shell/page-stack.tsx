@@ -6,6 +6,9 @@ import {
   type AnyRouter,
   type ParsedLocation,
 } from '@tanstack/react-router';
+import { LoadingSpinner } from '@aiostreams/ui/loading-spinner';
+import { tvLayout } from '@/lib/device';
+import { PageMessage } from './page';
 import { cn } from '@aiostreams/ui/core/styling';
 import { currentWash } from '@/lib/artwork/background';
 import { pageOpening } from '@/lib/page-open';
@@ -18,7 +21,11 @@ export type PageView = (match: {
 }) => React.ReactElement;
 
 /** Pages kept behind the open one, besides the last Home. */
-const KEPT = 4;
+function keptPages() {
+  const memory = (navigator as Navigator & { deviceMemory?: number })
+    .deviceMemory;
+  return memory && memory <= 2 && tvLayout() ? 2 : 4;
+}
 
 const PAGE_FADE = {
   initial: { opacity: 0, top: 6 },
@@ -81,9 +88,8 @@ function settle(
   }
   const open = next.at(-1)!;
   const home = next.filter((e) => e.pathname === '/' && e !== open).at(-1);
-  next = next.filter(
-    (e) => e === open || e === home || e.index >= open.index - KEPT
-  );
+  const oldest = open.index - keptPages();
+  next = next.filter((e) => e === open || e === home || e.index >= oldest);
   for (const k of leftAt.keys())
     if (!next.some((e) => e.key === k)) leftAt.delete(k);
   return next;
@@ -119,12 +125,20 @@ const StackPage = React.memo(function StackPage({
           'absolute inset-x-0 top-0 [content-visibility:hidden] supports-[not_(content-visibility:hidden)]:invisible'
       )}
     >
-      <PageShown.Provider value={open && shown}>
-        <PageSearch.Provider value={entry.searchStr}>
-          {entry.view}
-        </PageSearch.Provider>
-      </PageShown.Provider>
-      {open && shown && <PageScroll />}
+      <React.Suspense
+        fallback={
+          <PageMessage>
+            <LoadingSpinner />
+          </PageMessage>
+        }
+      >
+        <PageShown.Provider value={open && shown}>
+          <PageSearch.Provider value={entry.searchStr}>
+            {entry.view}
+          </PageSearch.Provider>
+        </PageShown.Provider>
+        {open && shown && <PageScroll />}
+      </React.Suspense>
     </motion.div>
   );
 });

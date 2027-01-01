@@ -140,6 +140,7 @@ export const nativeGroups = (profileKey: string) =>
   shellIptvAsk<NativeIptvGroup[]>('iptv-groups', { profileKey });
 
 export async function nativeChannels(params: {
+  includeCurrentProgram?: boolean;
   profileKey: string;
   group?: string;
   favorites?: boolean;

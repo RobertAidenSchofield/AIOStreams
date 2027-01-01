@@ -315,8 +315,10 @@ export async function processStreams(
   };
 
   if (isMeta) {
-    await ctx.precomputer.precomputeSeaDexOnly(processedStreams, context);
-    await withMediaInfo(processedStreams);
+    await Promise.all([
+      ctx.precomputer.precomputeSeaDexOnly(processedStreams, context),
+      withMediaInfo(processedStreams),
+    ]);
     const metaFilterStart = Date.now();
     processedStreams = await ctx.filterer.filter(processedStreams, context);
     metaFilterMs = Date.now() - metaFilterStart;
@@ -730,31 +732,28 @@ export async function getStreams(
     'found addons for stream resource'
   );
 
-  const context = await StreamContext.create(type, id, ctx.userData);
-  ctx.streamContext = context;
-
   const pipelineTtl = appConfig.resources.cache.pipeline.ttl;
   const usePipelineCache = !preCaching && pipelineTtl > 0;
-  // Hash the full userData: it captures everything the pipeline output depends
-  // on
-  let pipelineCacheKey = '';
-  if (usePipelineCache) {
-    pipelineCacheKey = `${getSimpleTextHash(
-      JSON.stringify(ctx.userData)
-    )}:${type}:${id}`;
-    const cached = await pipelineResultCache.get(pipelineCacheKey);
-    if (cached !== undefined) {
-      // The fetch pipeline that normally populates the context's backing fields
-      // was skipped, so await the ones toFormatterContext()/toExpressionContext()
-      // read directly manually.
-      await Promise.all([
-        context.getMetadata(),
-        context.getSeaDex(),
-        context.getEpisodeRuntime(),
-      ]);
-      logger.debug({ type, id }, 'pipeline result cache hit');
-      return cached;
-    }
+  // Both lookups depend only on the request, including the full user configuration.
+  const pipelineCacheKey = usePipelineCache
+    ? `${getSimpleTextHash(JSON.stringify(ctx.userData))}:${type}:${id}`
+    : '';
+  const [context, cached] = await Promise.all([
+    StreamContext.create(type, id, ctx.userData),
+    usePipelineCache ? pipelineResultCache.get(pipelineCacheKey) : undefined,
+  ]);
+  ctx.streamContext = context;
+  if (cached !== undefined) {
+    // The fetch pipeline that normally populates the context's backing fields
+    // was skipped, so await the ones toFormatterContext()/toExpressionContext()
+    // read directly manually.
+    await Promise.all([
+      context.getMetadata(),
+      context.getSeaDex(),
+      context.getEpisodeRuntime(),
+    ]);
+    logger.debug({ type, id }, 'pipeline result cache hit');
+    return cached;
   }
 
   ctx.filterer.resetFilterTimings();

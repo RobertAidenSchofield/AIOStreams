@@ -26,7 +26,14 @@ export function createServerLiveTvAdapter(
   userId: string
 ): ServerLiveTvAdapter {
   return {
-    getChannels: ({ startIndex, limit, isFavorite, genreId, signal }) =>
+    getChannels: ({
+      includeCurrentProgram = true,
+      startIndex,
+      limit,
+      isFavorite,
+      genreId,
+      signal,
+    }) =>
       client.get<BaseItemDtoQueryResult>(
         '/LiveTv/Channels',
         {
@@ -35,7 +42,7 @@ export function createServerLiveTvAdapter(
           Limit: limit,
           IsFavorite: isFavorite || undefined,
           GenreIds: genreId,
-          AddCurrentProgram: true,
+          AddCurrentProgram: includeCurrentProgram,
           EnableTotalRecordCount: true,
         },
         signal

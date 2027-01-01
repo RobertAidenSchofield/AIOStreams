@@ -317,19 +317,40 @@ async function playbackInfo(req: Request, res: Response) {
       loc.ctx.profile.id || undefined
     );
   const target = loc.requestedMsid ?? offered[0].msid;
-  if (bodyOf(req).SkipSubtitles !== true)
-    await enrichSourceSubtitles(loc.ctx, memo, target);
-  await applyProbedMediaInfo(loc.ctx, memo, target, {
-    playing: isPlaying(req, loc),
-  });
+  const fields = fieldsOf(req);
+  // Keep the remaining versions compact. Only a version already in the
+  // playback memo can be opened without a follow-up named request.
+  const fullFirstSource =
+    !loc.requestedMsid &&
+    offered[0].live &&
+    bodyOf(req).IncludeFirstLiveSource === true &&
+    memo.sources.some((s) => s.msid === target);
+  const needsTracks =
+    fullFirstSource ||
+    !fields ||
+    fields.has('defaultaudiostreamindex') ||
+    fields.has('defaultsubtitlestreamindex');
+  // Subtitle and probe writes share the memo and must stay ordered.
+  const prepareSource = async () => {
+    if (bodyOf(req).SkipSubtitles !== true)
+      await enrichSourceSubtitles(loc.ctx, memo, target);
+    await applyProbedMediaInfo(loc.ctx, memo, target, {
+      playing: fullFirstSource || isPlaying(req, loc),
+    });
+  };
+  const [tracks] = await Promise.all([
+    needsTracks ? trackPreferences(loc.ctx) : undefined,
+    prepareSource(),
+  ]);
   const sources = mediaSourcesFrom(req, loc.ctx, memo, {
     firstId: named?.msid ?? loc.itemId,
-    tracks: await trackPreferences(loc.ctx),
+    tracks,
+    fullFirstSource,
     offered: named ? [named] : offered,
     support,
     profile,
     hasSegments: hasSegments(loc.ctx, memo),
-    fields: fieldsOf(req),
+    fields,
   });
   res.json({ MediaSources: sources, PlaySessionId: memo.psid });
 }

@@ -1,5 +1,5 @@
 import {
-  rankChannels,
+  createChannelRanker,
   canDiscover,
   type Fixture,
   type League,
@@ -28,10 +28,12 @@ export interface BroadcastScanPage {
   matches: BroadcastMatch[];
   checked: number;
   total: number;
+  serverTotal?: number;
   next: number | undefined;
 }
 
 interface ScanOptions {
+  serverTotal?: number;
   offset: number;
   limit?: number;
   hasServerChannels: boolean;
@@ -46,9 +48,7 @@ export interface SportsDiscovery {
   scanBroadcastPage(
     params: ScanOptions & { game: Fixture }
   ): Promise<BroadcastScanPage>;
-  scanGames(
-    params: ScanOptions & { games: Fixture[] }
-  ): Promise<
+  scanGames(params: ScanOptions & { games: Fixture[] }): Promise<
     Omit<BroadcastScanPage, 'matches'> & {
       byGame: Record<string, BroadcastMatch[]>;
     }
@@ -66,6 +66,7 @@ export function createSportsDiscovery(deps: {
   // Share one catalog pass across all visible games, even when multiple leagues are followed.
   const scanGames: SportsDiscovery['scanGames'] = async ({
     games,
+    serverTotal,
     offset,
     limit = 100,
     hasServerChannels,
@@ -77,6 +78,8 @@ export function createSportsDiscovery(deps: {
       return { byGame, checked: 0, total: 0, next: undefined };
     const page = await catalog.loadChannelPage({
       group: CATALOG_ALL,
+      includeCurrentProgram: false,
+      serverTotal,
       offset,
       limit,
       hasServerChannels,
@@ -97,12 +100,12 @@ export function createSportsDiscovery(deps: {
         ? await catalog.loadSchedules(ids, from, to)
         : { Items: [] };
       signal?.throwIfAborted();
+      const rank = createChannelRanker(schedules.Items ?? [], channels);
       for (const game of group) {
-        byGame[fixtureKey(game)] = rankChannels(
-          game,
-          schedules.Items ?? [],
-          channels
-        ).map((row) => ({ ...row, channel: byId.get(row.id)! }));
+        byGame[fixtureKey(game)] = rank(game).map((row) => ({
+          ...row,
+          channel: byId.get(row.id)!,
+        }));
       }
     }
     const checked = offset + (page.Items?.length ?? 0);
@@ -110,6 +113,7 @@ export function createSportsDiscovery(deps: {
     return {
       byGame,
       checked,
+      serverTotal: page.serverTotal,
       total,
       next: checked > offset && checked < total ? checked : undefined,
     };
